@@ -5,6 +5,7 @@ import SRTHaishinKit
 import UIKit
 
 /// iOS 송출: HaishinKit MediaMixer + SRT/RTMP publish (2.0.x)
+/// Direct MediaMTX: SRT `publish:liveu` · RTMP path `vidiu`
 public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var eventSink: FlutterEventSink?
   private var mixer: MediaMixer?
@@ -44,6 +45,9 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       Task { await applyMute() }
       result(nil)
     case "setBitrate":
+      let args = call.arguments as? [String: Any]
+      let kbps = args?["bitrateKbps"] as? Int ?? 0
+      Task { await applyBitrate(kbps: kbps) }
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
@@ -54,6 +58,10 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     let args = call.arguments as? [String: Any]
     let url = args?["url"] as? String ?? ""
     let protocolName = (args?["protocol"] as? String ?? "srt").lowercased()
+    let width = args?["width"] as? Int ?? 854
+    let height = args?["height"] as? Int ?? 480
+    let fps = args?["fps"] as? Int ?? 30
+    let bitrateKbps = args?["bitrateKbps"] as? Int ?? 800
     muted = args?["muted"] as? Bool ?? false
 
     guard !url.isEmpty else {
@@ -73,6 +81,7 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
         let mixer = MediaMixer()
         self.mixer = mixer
+        await mixer.setFrameRate(Float64(fps))
 
         if !self.muted {
           try await mixer.attachAudio(AVCaptureDevice.default(for: .audio))
@@ -83,9 +92,11 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         await mixer.startRunning()
 
         if protocolName == "rtmp" {
-          try await self.startRtmp(url: url, mixer: mixer)
+          try await self.startRtmp(
+            url: url, mixer: mixer, width: width, height: height, bitrateKbps: bitrateKbps)
         } else {
-          try await self.startSrt(url: url, mixer: mixer)
+          try await self.startSrt(
+            url: url, mixer: mixer, width: width, height: height, bitrateKbps: bitrateKbps)
         }
 
         self.emit(["type": "state", "state": "streaming"])
@@ -103,28 +114,64 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 
-  private func startSrt(url: String, mixer: MediaMixer) async throws {
-    guard let uri = URL(string: url) else {
+  private func startSrt(
+    url: String, mixer: MediaMixer, width: Int, height: Int, bitrateKbps: Int
+  ) async throws {
+    // mode=caller 명시 (HaishinKit SRTSocketURL 기본과 동일, 쿼리 파싱 안정)
+    var connectUrl = url
+    if !connectUrl.contains("mode=") {
+      connectUrl += connectUrl.contains("?") ? "&mode=caller" : "?mode=caller"
+    }
+    guard let uri = URL(string: connectUrl) else {
       throw StreamPluginError.invalidUrl
     }
     let connection = SRTConnection()
     let stream = SRTStream(connection: connection)
     srtConnection = connection
     srtStream = stream
+    await applyVideoSettings(to: stream, width: width, height: height, bitrateKbps: bitrateKbps)
     await mixer.addOutput(stream)
     try await connection.connect(uri)
     await stream.publish()
   }
 
-  private func startRtmp(url: String, mixer: MediaMixer) async throws {
+  private func startRtmp(
+    url: String, mixer: MediaMixer, width: Int, height: Int, bitrateKbps: Int
+  ) async throws {
     let parts = Self.splitRtmpUrl(url)
     let connection = RTMPConnection()
     let stream = RTMPStream(connection: connection)
     rtmpConnection = connection
     rtmpStream = stream
+    await applyVideoSettings(to: stream, width: width, height: height, bitrateKbps: bitrateKbps)
     await mixer.addOutput(stream)
     _ = try await connection.connect(parts.connectUrl)
     _ = try await stream.publish(parts.streamName)
+  }
+
+  private func applyVideoSettings(
+    to stream: some HKStream, width: Int, height: Int, bitrateKbps: Int
+  ) async {
+    var vs = await stream.videoSettings
+    let w = max(160, width)
+    let h = max(160, height)
+    vs.videoSize = .init(width: CGFloat(w), height: CGFloat(h))
+    vs.bitRate = max(200_000, bitrateKbps * 1000)
+    await stream.setVideoSettings(vs)
+  }
+
+  private func applyBitrate(kbps: Int) async {
+    let bps = max(200_000, kbps * 1000)
+    if let stream = srtStream {
+      var vs = await stream.videoSettings
+      vs.bitRate = bps
+      await stream.setVideoSettings(vs)
+    }
+    if let stream = rtmpStream {
+      var vs = await stream.videoSettings
+      vs.bitRate = bps
+      await stream.setVideoSettings(vs)
+    }
   }
 
   private func applyMute() async {
@@ -163,32 +210,48 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private func configureAudioSession() throws {
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(
-      .playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+      .playAndRecord, mode: .videoRecording, options: [.defaultToSpeaker, .allowBluetooth])
     try session.setActive(true)
   }
 
-  /// `rtmp://host:1935/live/tenant/liveu?user=&pass=` → connect + streamName
+  /// MediaMTX path 규칙: 첫 path 세그먼트가 경로명.
+  /// `rtmp://host:1935/vidiu` → connect `…/vidiu`, publish `cam`
+  /// `rtmp://host:1935/live/t/vidiu` → connect `…/live/t`, publish `vidiu`
   static func splitRtmpUrl(_ raw: String) -> (connectUrl: String, streamName: String) {
     guard var comps = URLComponents(string: raw) else {
-      return (raw, "live")
+      return (raw, "cam")
     }
     let path = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     let segments = path.split(separator: "/").map(String.init)
-    let streamName = segments.last ?? "live"
+    if segments.isEmpty {
+      comps.path = "/"
+      return (comps.string ?? raw, "cam")
+    }
+    if segments.count == 1 {
+      // Direct: /vidiu → app=vidiu, stream=cam (MediaMTX path = vidiu)
+      comps.path = "/\(segments[0])"
+      return (comps.string ?? raw, "cam")
+    }
+    let streamName = segments.last ?? "cam"
     let appPath = segments.dropLast().joined(separator: "/")
-    comps.path = appPath.isEmpty ? "/" : "/\(appPath)"
+    comps.path = "/\(appPath)"
     return (comps.string ?? raw, streamName)
   }
 
   static func classify(_ msg: String) -> String {
     let m = msg.lowercased()
     if m.contains("auth") || m.contains("401") || m.contains("forbidden") { return "auth_failed" }
-    if m.contains("timed out") || m.contains("timeout") { return "stream_timeout" }
-    if m.contains("refused") || m.contains("econnrefused") || m.contains("blocked") {
+    if m.contains("timed out") || m.contains("timeout") || m.contains("not connected") {
+      return "stream_timeout"
+    }
+    if m.contains("refused") || m.contains("econnrefused") || m.contains("blocked")
+      || m.contains("could not connect")
+    {
       return "port_blocked"
     }
     if m.contains("unreachable") || m.contains("no route") || m.contains("unknown host")
       || m.contains("enotfound") || m.contains("network is unreachable")
+      || m.contains("local network")
     {
       return "host_unreachable"
     }

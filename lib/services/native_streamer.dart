@@ -114,15 +114,15 @@ extension StreamFailCodeKo on StreamFailCode {
   String get messageKo {
     switch (this) {
       case StreamFailCode.hostUnreachable:
-        return '호스트에 닿지 않습니다. 같은 망·Tailscale·주소를 확인하세요.';
+        return '호스트에 닿지 않습니다. 아이폰·맥이 같은 Wi‑Fi인지, QR의 LAN IP(예: 192.168.10.59)를 확인하세요. 로컬 네트워크 권한도 허용해야 합니다.';
       case StreamFailCode.portBlocked:
-        return '포트가 막혀 있습니다. 방화벽·포트포워딩을 확인하세요.';
+        return '연결이 거절되었습니다. Mac에서 LTE-NDI-Bridge(또는 MediaMTX Direct)가 켜져 있는지 확인하세요.';
       case StreamFailCode.streamTimeout:
-        return '스트림 응답이 없습니다. 브리지 시작·경로를 확인하세요.';
+        return '스트림 응답이 없습니다. 브리지 Direct 실행·SRT 8890/RTMP 1935·같은 망을 확인하세요.';
       case StreamFailCode.authFailed:
-        return '인증에 실패했습니다. 구독 토큰·테넌트를 확인하세요.';
+        return '인증에 실패했습니다. Relay 토큰·테넌트를 확인하세요. (Direct는 인증 없음)';
       case StreamFailCode.unknown:
-        return '연결에 실패했습니다.';
+        return '연결에 실패했습니다. 브리지가 켜져 있는지 확인하세요.';
     }
   }
 }

@@ -47,7 +47,8 @@ class _AdvancedSheetState extends State<AdvancedSheet> {
       final p = 'live/$t/mobile';
       streamid = 'publish:$p:$t:$tok';
       path = p;
-      srtUrl = 'srt://$host:$port?streamid=${Uri.encodeComponent(streamid)}&latency=500';
+      srtUrl =
+          'srt://$host:$port?streamid=${Uri.encodeComponent(streamid)}&latency=500&mode=caller';
       rtmpUrl = 'rtmp://$host:$port/$p?user=${Uri.encodeComponent(t)}&pass=${Uri.encodeComponent(tok)}';
     }
 
@@ -60,7 +61,10 @@ class _AdvancedSheetState extends State<AdvancedSheet> {
       port: port,
       streamid: _protocol == 'srt' ? streamid : null,
       path: _protocol == 'rtmp' ? path : null,
-      srtUrl: _protocol == 'srt' ? (srtUrl ?? 'srt://$host:$port?streamid=$streamid&latency=500') : null,
+      srtUrl: _protocol == 'srt'
+          ? (srtUrl ??
+              'srt://$host:$port?streamid=$streamid&latency=500&mode=caller')
+          : null,
       rtmpUrl: _protocol == 'rtmp' ? (rtmpUrl ?? 'rtmp://$host:$port/$path') : null,
       latencyMs: 500,
       recommendedBitrateKbps: 4000,

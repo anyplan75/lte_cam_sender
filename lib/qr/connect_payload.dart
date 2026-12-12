@@ -41,13 +41,21 @@ class ConnectPayload {
   /// 실제 송출에 쓸 URL
   String get publishUrl {
     if (isSrt) {
-      if (srtUrl != null && srtUrl!.isNotEmpty) return srtUrl!;
+      if (srtUrl != null && srtUrl!.isNotEmpty) {
+        return _ensureSrtCallerMode(srtUrl!);
+      }
       final sid = streamid ?? 'publish:liveu';
-      return 'srt://$host:$port?streamid=$sid&latency=$latencyMs';
+      // mode=caller: HaishinKit SRT 호출 모드 명시
+      return 'srt://$host:$port?streamid=$sid&latency=$latencyMs&mode=caller';
     }
     if (rtmpUrl != null && rtmpUrl!.isNotEmpty) return rtmpUrl!;
     final p = path ?? 'vidiu';
     return 'rtmp://$host:$port/$p';
+  }
+
+  static String _ensureSrtCallerMode(String url) {
+    if (url.contains('mode=')) return url;
+    return url.contains('?') ? '$url&mode=caller' : '$url?mode=caller';
   }
 
   Map<String, dynamic> toJson() => {

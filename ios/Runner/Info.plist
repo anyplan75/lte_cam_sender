@@ -6,6 +6,14 @@
 	<string>LTE 카메라 송출을 위해 카메라가 필요합니다.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>LTE 카메라 송출을 위해 마이크가 필요합니다.</string>
+	<!-- iOS 로컬망(LAN)으로 브리지(MediaMTX)에 SRT/RTMP 접속할 때 필요 -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>같은 Wi‑Fi의 LTE-NDI-Bridge(MediaMTX)로 실시간 송출하기 위해 로컬 네트워크 접근이 필요합니다.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_rtsp._tcp</string>
+		<string>_http._tcp</string>
+	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
