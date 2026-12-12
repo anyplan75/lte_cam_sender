@@ -50,7 +50,7 @@ class NativeStreamer {
       });
     } on PlatformException catch (e) {
       throw StreamerException(
-        code: _classifyError(e.message ?? e.code),
+        code: _classifyError('${e.code} ${e.message ?? ''}'),
         message: e.message ?? e.code,
       );
     }
@@ -81,6 +81,11 @@ class NativeStreamer {
 
   static StreamFailCode _classifyError(String msg) {
     final m = msg.toLowerCase();
+    // 네이티브가 이미 코드 문자열을 넘긴 경우 우선
+    if (m.contains('host_unreachable')) return StreamFailCode.hostUnreachable;
+    if (m.contains('port_blocked')) return StreamFailCode.portBlocked;
+    if (m.contains('stream_timeout')) return StreamFailCode.streamTimeout;
+    if (m.contains('auth_failed')) return StreamFailCode.authFailed;
     if (m.contains('unreachable') || m.contains('no route') || m.contains('enotfound')) {
       return StreamFailCode.hostUnreachable;
     }
@@ -109,15 +114,15 @@ extension StreamFailCodeKo on StreamFailCode {
   String get messageKo {
     switch (this) {
       case StreamFailCode.hostUnreachable:
-        return '호스트에 닿지 않습니다. 같은 망·Tailscale·주소를 확인하세요.';
+        return '호스트에 닿지 않습니다. 아이폰과 브리지 PC가 같은 Wi‑Fi인지 확인하세요. QR이 172.31.x(Hyper-V)면 브리지에서 LAN을 192.168.x로 바꾸거나 Tailscale을 고르세요. 셀룰러만으로는 Direct 불가. 로컬 네트워크 권한 허용.';
       case StreamFailCode.portBlocked:
-        return '포트가 막혀 있습니다. 방화벽·포트포워딩을 확인하세요.';
+        return '연결이 거절되었습니다. Windows에서 브리지 Direct 실행·방화벽 TCP 1935/UDP 8890 허용을 확인하세요.';
       case StreamFailCode.streamTimeout:
-        return '스트림 응답이 없습니다. 브리지 시작·경로를 확인하세요.';
+        return '스트림 응답이 없습니다. Direct 실행·SRT 8890/RTMP 1935·QR 호스트=브리지 실제 LAN(192.168.x)인지 확인하세요.';
       case StreamFailCode.authFailed:
-        return '인증에 실패했습니다. 구독 토큰·테넌트를 확인하세요.';
+        return '인증에 실패했습니다. Relay 토큰·테넌트를 확인하세요. (Direct는 인증 없음)';
       case StreamFailCode.unknown:
-        return '연결에 실패했습니다.';
+        return '연결에 실패했습니다. 브리지 Direct·같은 Wi‑Fi·QR IP를 확인하세요.';
     }
   }
 }
@@ -158,7 +163,7 @@ class StreamerEvent {
       return StreamerEvent(
         kind: StreamerEventKind.error,
         message: m['message'] as String?,
-        code: NativeStreamer._classifyError('${m['message']}'),
+        code: NativeStreamer._classifyError('${m['code'] ?? ''} ${m['message'] ?? ''}'),
       );
     }
     if (t == 'state') {
