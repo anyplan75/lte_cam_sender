@@ -50,7 +50,7 @@ class NativeStreamer {
       });
     } on PlatformException catch (e) {
       throw StreamerException(
-        code: _classifyError(e.message ?? e.code),
+        code: _classifyError('${e.code} ${e.message ?? ''}'),
         message: e.message ?? e.code,
       );
     }
@@ -81,6 +81,11 @@ class NativeStreamer {
 
   static StreamFailCode _classifyError(String msg) {
     final m = msg.toLowerCase();
+    // 네이티브가 이미 코드 문자열을 넘긴 경우 우선
+    if (m.contains('host_unreachable')) return StreamFailCode.hostUnreachable;
+    if (m.contains('port_blocked')) return StreamFailCode.portBlocked;
+    if (m.contains('stream_timeout')) return StreamFailCode.streamTimeout;
+    if (m.contains('auth_failed')) return StreamFailCode.authFailed;
     if (m.contains('unreachable') || m.contains('no route') || m.contains('enotfound')) {
       return StreamFailCode.hostUnreachable;
     }
@@ -158,7 +163,7 @@ class StreamerEvent {
       return StreamerEvent(
         kind: StreamerEventKind.error,
         message: m['message'] as String?,
-        code: NativeStreamer._classifyError('${m['message']}'),
+        code: NativeStreamer._classifyError('${m['code'] ?? ''} ${m['message'] ?? ''}'),
       );
     }
     if (t == 'state') {
