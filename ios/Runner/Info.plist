@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- HTTPS/표준 암호만 사용 → TestFlight 수출준수 질문 생략 -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>LTE 카메라 송출을 위해 카메라가 필요합니다.</string>
 	<key>NSMicrophoneUsageDescription</key>
