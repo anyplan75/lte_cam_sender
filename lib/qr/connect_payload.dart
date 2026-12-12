@@ -18,6 +18,9 @@ class ConnectPayload {
   final int latencyMs;
   final int recommendedBitrateKbps;
   final String? note;
+  /// Direct QR의 대체 호스트 (브리지가 보낸 hosts)
+  final String? hostLan;
+  final String? hostTailscale;
 
   const ConnectPayload({
     required this.v,
@@ -33,29 +36,73 @@ class ConnectPayload {
     required this.latencyMs,
     required this.recommendedBitrateKbps,
     this.note,
+    this.hostLan,
+    this.hostTailscale,
   });
 
   bool get isDirect => mode == 'direct';
   bool get isSrt => protocol == 'srt';
 
+  /// Hyper-V Default Switch 등 — 폰 Wi‑Fi에서 보통 안 닿음
+  static bool isLikelyUnreachableLan(String ip) {
+    final p = ip.split('.');
+    if (p.length != 4) return false;
+    if (ip.startsWith('172.31.')) return true;
+    final a = int.tryParse(p[0]) ?? 0;
+    final b = int.tryParse(p[1]) ?? 0;
+    // 172.16–30 사설도 가상망일 때가 많음 → 192.168 대안이 있으면 피함
+    if (a == 172 && b >= 16 && b <= 30) return true;
+    return false;
+  }
+
+  /// 실제 송출 호스트 (QR host가 가상 LAN이면 hosts.lan 우선)
+  String get effectiveHost {
+    if (!isDirect) return host;
+    if (!isLikelyUnreachableLan(host)) return host;
+    final lan = hostLan?.trim();
+    if (lan != null &&
+        lan.isNotEmpty &&
+        lan != host &&
+        !isLikelyUnreachableLan(lan)) {
+      return lan;
+    }
+    final ts = hostTailscale?.trim();
+    if (ts != null && ts.isNotEmpty) return ts;
+    return host;
+  }
+
   /// 실제 송출에 쓸 URL
   String get publishUrl {
+    final h = effectiveHost;
     if (isSrt) {
       if (srtUrl != null && srtUrl!.isNotEmpty) {
-        return _ensureSrtCallerMode(srtUrl!);
+        return _rewriteSrtHost(_ensureSrtCallerMode(srtUrl!), h);
       }
       final sid = streamid ?? 'publish:liveu';
-      // mode=caller: HaishinKit SRT 호출 모드 명시
-      return 'srt://$host:$port?streamid=$sid&latency=$latencyMs&mode=caller';
+      return 'srt://$h:$port?streamid=$sid&latency=$latencyMs&mode=caller';
     }
-    if (rtmpUrl != null && rtmpUrl!.isNotEmpty) return rtmpUrl!;
+    if (rtmpUrl != null && rtmpUrl!.isNotEmpty) {
+      return _rewriteRtmpHost(rtmpUrl!, h);
+    }
     final p = path ?? 'vidiu';
-    return 'rtmp://$host:$port/$p';
+    return 'rtmp://$h:$port/$p';
   }
 
   static String _ensureSrtCallerMode(String url) {
     if (url.contains('mode=')) return url;
     return url.contains('?') ? '$url&mode=caller' : '$url?mode=caller';
+  }
+
+  static String _rewriteSrtHost(String url, String host) {
+    final u = Uri.tryParse(url);
+    if (u == null || !u.hasScheme) return url;
+    return u.replace(host: host).toString();
+  }
+
+  static String _rewriteRtmpHost(String url, String host) {
+    final u = Uri.tryParse(url);
+    if (u == null || !u.hasScheme) return url;
+    return u.replace(host: host).toString();
   }
 
   Map<String, dynamic> toJson() => {
@@ -72,6 +119,11 @@ class ConnectPayload {
         'latencyMs': latencyMs,
         'recommendedBitrateKbps': recommendedBitrateKbps,
         if (note != null) 'note': note,
+        if (hostLan != null || hostTailscale != null)
+          'hosts': {
+            if (hostLan != null) 'lan': hostLan,
+            if (hostTailscale != null) 'tailscale': hostTailscale,
+          },
       };
 
   static ConnectPayload? tryParse(String raw) {
@@ -84,6 +136,13 @@ class ConnectPayload {
       final mode = j['mode'] as String?;
       if (host == null || port == null || protocol == null || mode == null) {
         return null;
+      }
+      final hosts = j['hosts'];
+      String? lan;
+      String? ts;
+      if (hosts is Map) {
+        lan = hosts['lan'] as String?;
+        ts = hosts['tailscale'] as String?;
       }
       return ConnectPayload(
         v: schemaVersion,
@@ -100,6 +159,8 @@ class ConnectPayload {
         recommendedBitrateKbps:
             (j['recommendedBitrateKbps'] as num?)?.toInt() ?? 4000,
         note: j['note'] as String?,
+        hostLan: lan,
+        hostTailscale: ts,
       );
     } catch (_) {
       return null;

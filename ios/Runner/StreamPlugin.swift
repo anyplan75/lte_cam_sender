@@ -214,25 +214,25 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     try session.setActive(true)
   }
 
-  /// MediaMTX path 규칙: 첫 path 세그먼트가 경로명.
-  /// `rtmp://host:1935/vidiu` → connect `…/vidiu`, publish `cam`
-  /// `rtmp://host:1935/live/t/vidiu` → connect `…/live/t`, publish `vidiu`
+  /// MediaMTX RTMP 경로 규칙
+  /// - Direct 한 칸: `rtmp://host:1935/vidiu` → connect `/`, publish `vidiu`
+  ///   (잘못 `…/vidiu`+`cam` 하면 path=`vidiu/cam`이 되어 Direct 실패)
+  /// - Relay 여러 칸: `rtmp://host:1935/live/t/vidiu` → connect `…/live/t`, publish `vidiu`
   static func splitRtmpUrl(_ raw: String) -> (connectUrl: String, streamName: String) {
     guard var comps = URLComponents(string: raw) else {
-      return (raw, "cam")
+      return (raw, "vidiu")
     }
     let path = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     let segments = path.split(separator: "/").map(String.init)
     if segments.isEmpty {
       comps.path = "/"
-      return (comps.string ?? raw, "cam")
+      return (comps.string ?? raw, "vidiu")
     }
     if segments.count == 1 {
-      // Direct: /vidiu → app=vidiu, stream=cam (MediaMTX path = vidiu)
-      comps.path = "/\(segments[0])"
-      return (comps.string ?? raw, "cam")
+      comps.path = "/"
+      return (comps.string ?? raw, segments[0])
     }
-    let streamName = segments.last ?? "cam"
+    let streamName = segments.last ?? "vidiu"
     let appPath = segments.dropLast().joined(separator: "/")
     comps.path = "/\(appPath)"
     return (comps.string ?? raw, streamName)
