@@ -46,6 +46,31 @@ void main() {
     expect(p.publishUrl, startsWith('rtmp://'));
   });
 
+  test('YoloBox Pro 기기 필드 파싱', () {
+    const raw = '''
+{
+  "v": 1,
+  "app": "lte-cam-sender",
+  "mode": "direct",
+  "protocol": "rtmp",
+  "host": "192.168.10.20",
+  "port": 1935,
+  "path": "yolobox",
+  "rtmpUrl": "rtmp://192.168.10.20:1935/yolobox",
+  "latencyMs": 500,
+  "recommendedBitrateKbps": 4500,
+  "deviceType": "yolobox-pro",
+  "deviceLabel": "YoloBox Pro",
+  "ndiName": "YOLOBOX-IN"
+}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(p.deviceType, 'yolobox-pro');
+    expect(p.displayDeviceLabel, 'YoloBox Pro');
+    expect(p.ndiName, 'YOLOBOX-IN');
+    expect(p.publishUrl, contains('yolobox'));
+  });
+
   test('Hyper-V host falls back to hosts.lan', () {
     const raw = '''
 {

@@ -20,19 +20,21 @@ class SavedDevice {
   String get subtitle {
     final p = payload;
     final pathOrSid = p.isSrt ? (p.streamid ?? '') : (p.path ?? '');
+    final device = p.displayDeviceLabel;
     final tail = pathOrSid.isEmpty ? '' : ' · $pathOrSid';
-    return '${p.protocol.toUpperCase()} ${p.host}:${p.port}$tail';
+    return '$device · ${p.protocol.toUpperCase()} ${p.host}:${p.port}$tail';
   }
 
   /// 같은 브리지 대상을 구분하는 키 (이름 변경해도 유지).
   static String identityOf(ConnectPayload p) {
     final pathOrSid = p.isSrt ? (p.streamid ?? '') : (p.path ?? '');
-    return '${p.mode}|${p.protocol}|${p.host}|${p.port}|$pathOrSid';
+    final conn = p.connectionId ?? '';
+    return '${p.mode}|${p.protocol}|${p.host}|${p.port}|$pathOrSid|$conn';
   }
 
   static String defaultNameFor(ConnectPayload p) {
     final mode = p.isDirect ? 'Direct' : 'Relay';
-    return '$mode ${p.host}';
+    return '${p.displayDeviceLabel} · $mode ${p.host}';
   }
 
   Map<String, dynamic> toJson() => {

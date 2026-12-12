@@ -1,6 +1,8 @@
 import 'dart:convert';
 
-/// LTE-NDI-Bridge 와 공유하는 QR JSON 스키마 v1
+import 'device_presets.dart';
+
+/// LTE-NDI-Bridge 와 공유하는 QR JSON 스키마 v1 (+ 기기 확장 필드)
 class ConnectPayload {
   static const schemaVersion = 1;
   static const appId = 'lte-cam-sender';
@@ -18,9 +20,13 @@ class ConnectPayload {
   final int latencyMs;
   final int recommendedBitrateKbps;
   final String? note;
-  /// Direct QR의 대체 호스트 (브리지가 보낸 hosts)
   final String? hostLan;
   final String? hostTailscale;
+  /// 유니버설 기기 (LiveU / LiveU Plus / VidiU Go / YoloBox Pro / Custom)
+  final String? deviceType;
+  final String? deviceLabel;
+  final String? ndiName;
+  final String? connectionId;
 
   const ConnectPayload({
     required this.v,
@@ -38,24 +44,32 @@ class ConnectPayload {
     this.note,
     this.hostLan,
     this.hostTailscale,
+    this.deviceType,
+    this.deviceLabel,
+    this.ndiName,
+    this.connectionId,
   });
 
   bool get isDirect => mode == 'direct';
   bool get isSrt => protocol == 'srt';
 
-  /// Hyper-V Default Switch 등 — 폰 Wi‑Fi에서 보통 안 닿음
+  String get displayDeviceLabel {
+    if (deviceLabel != null && deviceLabel!.trim().isNotEmpty) {
+      return deviceLabel!.trim();
+    }
+    return presetById(deviceType).label;
+  }
+
   static bool isLikelyUnreachableLan(String ip) {
     final p = ip.split('.');
     if (p.length != 4) return false;
     if (ip.startsWith('172.31.')) return true;
     final a = int.tryParse(p[0]) ?? 0;
     final b = int.tryParse(p[1]) ?? 0;
-    // 172.16–30 사설도 가상망일 때가 많음 → 192.168 대안이 있으면 피함
     if (a == 172 && b >= 16 && b <= 30) return true;
     return false;
   }
 
-  /// 실제 송출 호스트 (QR host가 가상 LAN이면 hosts.lan 우선)
   String get effectiveHost {
     if (!isDirect) return host;
     if (!isLikelyUnreachableLan(host)) return host;
@@ -71,7 +85,6 @@ class ConnectPayload {
     return host;
   }
 
-  /// 실제 송출에 쓸 URL
   String get publishUrl {
     final h = effectiveHost;
     if (isSrt) {
@@ -124,6 +137,10 @@ class ConnectPayload {
             if (hostLan != null) 'lan': hostLan,
             if (hostTailscale != null) 'tailscale': hostTailscale,
           },
+        if (deviceType != null) 'deviceType': deviceType,
+        if (deviceLabel != null) 'deviceLabel': deviceLabel,
+        if (ndiName != null) 'ndiName': ndiName,
+        if (connectionId != null) 'connectionId': connectionId,
       };
 
   static ConnectPayload? tryParse(String raw) {
@@ -161,6 +178,10 @@ class ConnectPayload {
         note: j['note'] as String?,
         hostLan: lan,
         hostTailscale: ts,
+        deviceType: j['deviceType'] as String?,
+        deviceLabel: j['deviceLabel'] as String?,
+        ndiName: j['ndiName'] as String?,
+        connectionId: j['connectionId'] as String?,
       );
     } catch (_) {
       return null;
@@ -168,4 +189,39 @@ class ConnectPayload {
   }
 
   String encode() => jsonEncode(toJson());
+
+  ConnectPayload copyWith({
+    String? deviceType,
+    String? deviceLabel,
+    String? ndiName,
+    String? protocol,
+    String? path,
+    String? streamid,
+    String? srtUrl,
+    String? rtmpUrl,
+    int? recommendedBitrateKbps,
+  }) {
+    return ConnectPayload(
+      v: v,
+      app: app,
+      mode: mode,
+      protocol: protocol ?? this.protocol,
+      host: host,
+      port: port,
+      streamid: streamid ?? this.streamid,
+      path: path ?? this.path,
+      srtUrl: srtUrl ?? this.srtUrl,
+      rtmpUrl: rtmpUrl ?? this.rtmpUrl,
+      latencyMs: latencyMs,
+      recommendedBitrateKbps:
+          recommendedBitrateKbps ?? this.recommendedBitrateKbps,
+      note: note,
+      hostLan: hostLan,
+      hostTailscale: hostTailscale,
+      deviceType: deviceType ?? this.deviceType,
+      deviceLabel: deviceLabel ?? this.deviceLabel,
+      ndiName: ndiName ?? this.ndiName,
+      connectionId: connectionId,
+    );
+  }
 }
