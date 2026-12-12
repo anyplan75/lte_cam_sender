@@ -1,0 +1,48 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lte_cam_sender/qr/connect_payload.dart';
+
+void main() {
+  test('Direct SRT QR JSON 파싱', () {
+    const raw = '''
+{
+  "v": 1,
+  "app": "lte-cam-sender",
+  "mode": "direct",
+  "protocol": "srt",
+  "host": "192.168.10.20",
+  "port": 8890,
+  "streamid": "publish:liveu",
+  "path": "liveu",
+  "srtUrl": "srt://192.168.10.20:8890?streamid=publish:liveu&latency=500",
+  "latencyMs": 500,
+  "recommendedBitrateKbps": 4000,
+  "note": "같은 망"
+}
+''';
+    final p = ConnectPayload.tryParse(raw);
+    expect(p, isNotNull);
+    expect(p!.isDirect, isTrue);
+    expect(p.isSrt, isTrue);
+    expect(p.host, '192.168.10.20');
+    expect(p.port, 8890);
+    expect(p.publishUrl, contains('srt://192.168.10.20:8890'));
+    expect(p.publishUrl, contains('publish:liveu'));
+  });
+
+  test('잘못된 app 거부', () {
+    const raw = '{"v":1,"app":"other","mode":"direct","protocol":"srt","host":"1.1.1.1","port":8890}';
+    expect(ConnectPayload.tryParse(raw), isNull);
+  });
+
+  test('Relay RTMP QR 파싱', () {
+    const raw = '''
+{"v":1,"app":"lte-cam-sender","mode":"relay","protocol":"rtmp","host":"129.225.203.47","port":1935,
+"path":"live/demo_user/vidiu","rtmpUrl":"rtmp://129.225.203.47:1935/live/demo_user/vidiu?user=demo_user&pass=x",
+"latencyMs":500,"recommendedBitrateKbps":3500}
+''';
+    final p = ConnectPayload.tryParse(raw);
+    expect(p, isNotNull);
+    expect(p!.mode, 'relay');
+    expect(p.publishUrl, startsWith('rtmp://'));
+  });
+}
