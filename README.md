@@ -1,17 +1,13 @@
-# lte_cam_sender
+# LTE-Cam-Sender
 
-A new Flutter project.
+현장 폰 → LTE-NDI-Bridge MediaMTX 송출 (SRT/RTMP).
 
-## Getting Started
+**기본 흐름:** 브리지 Direct QR 스캔 → 송출 준비 → GO LIVE. IP 수동 입력은「고급」만.
 
-This project is a starting point for a Flutter application.
+```bash
+export PATH="$HOME/Dev/.tools/flutter/bin:$PATH"
+cd ~/Dev/LTE-Cam-Sender
+flutter pub get && flutter test && flutter run
+```
 
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+자세한 내용: `전체구조안내서.md`, `docs/qr-schema.md`, `docs/native-setup.md`.
