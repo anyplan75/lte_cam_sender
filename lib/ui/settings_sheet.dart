@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../qr/connect_payload.dart';
+import '../qr/device_presets.dart';
 
 /// 송출 품질 프리셋. 우선순위: 실시간 안정 > 단순함 > 화질.
 enum QualityPreset {
@@ -75,20 +76,28 @@ class LiveSettings {
     this.preset = QualityPreset.lteStable,
   });
 
-  /// QR 연결 직후 기본값: 안정(LTE) 편향. 추천 비트레이트가 있으면 균형으로 맞춤.
+  /// QR/제품 연결 직후: 카탈로그 bridgeDefaults를 세션 기본으로 적용.
+  /// 안정성 우선이므로 ABR은 켜 두고, 사용자는 설정에서 최저(LTE 안정)로 내릴 수 있음.
   factory LiveSettings.fromPayload(ConnectPayload p) {
-    final recommended = p.recommendedBitrateKbps;
-    // 브리지가 높은 비트레이트를 권장해도, LTE 안정이 1순위이므로
-    // 명시적으로 낮은 추천(<1500)일 때만 LTE, 그 외에도 기본은 LTE 안정.
-    // 사용자가 설정에서 바꿀 수 있음.
-    final preset = recommended >= 4500
-        ? QualityPreset.balanced
-        : QualityPreset.lteStable;
+    final product = productById(p.deviceType);
+    final d = product.bridgeDefaults;
+    final recommended = p.recommendedBitrateKbps > 0
+        ? p.recommendedBitrateKbps
+        : d.recommendedBitrateKbps;
+    final QualityPreset preset;
+    if (recommended <= 1200 || d.height <= 480) {
+      preset = QualityPreset.lteStable;
+    } else if (recommended >= 4500 || d.height >= 1080) {
+      preset = QualityPreset.high;
+    } else {
+      preset = QualityPreset.balanced;
+    }
+    // 제품 기본 해상도·FPS·비트레이트를 우선 적용(오버라이드 가능)
     return LiveSettings(
-      width: preset.width,
-      height: preset.height,
-      fps: preset.fps,
-      bitrateKbps: preset.bitrateKbps.clamp(500, 10000),
+      width: d.width,
+      height: d.height,
+      fps: d.fps,
+      bitrateKbps: recommended.clamp(500, 10000),
       codec: 'h264',
       abr: true,
       preset: preset,

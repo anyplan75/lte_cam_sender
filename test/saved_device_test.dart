@@ -32,14 +32,19 @@ void main() {
     final a = _payload();
     final b = _payload();
     expect(SavedDevice.identityOf(a), SavedDevice.identityOf(b));
-    expect(SavedDevice.defaultNameFor(a), 'Direct 192.168.1.10');
+    // deviceType 없으면 Custom 라벨
+    expect(SavedDevice.defaultNameFor(a), 'Custom · Direct 192.168.1.10');
   });
 
-  test('QualityPreset LTE stable defaults', () {
+  test('제품 기본값 적용 · LTE 안정으로 낮출 수 있음', () {
     final s = LiveSettings.fromPayload(_payload(bitrate: 4000));
+    // deviceType 없음 → Custom bridgeDefaults(720p) + 추천 4000
+    expect(s.height, 720);
+    expect(s.abr, isTrue);
+    expect(s.bitrateKbps, 4000);
+    s.applyPreset(QualityPreset.lteStable);
     expect(s.preset, QualityPreset.lteStable);
     expect(s.height, 480);
-    expect(s.abr, isTrue);
     expect(s.bitrateKbps, lessThanOrEqualTo(1500));
   });
 
