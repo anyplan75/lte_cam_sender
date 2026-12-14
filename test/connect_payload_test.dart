@@ -45,4 +45,51 @@ void main() {
     expect(p!.mode, 'relay');
     expect(p.publishUrl, startsWith('rtmp://'));
   });
+
+  test('YoloBox Pro 기기 필드 파싱', () {
+    const raw = '''
+{
+  "v": 1,
+  "app": "lte-cam-sender",
+  "mode": "direct",
+  "protocol": "rtmp",
+  "host": "192.168.10.20",
+  "port": 1935,
+  "path": "yolobox",
+  "rtmpUrl": "rtmp://192.168.10.20:1935/yolobox",
+  "latencyMs": 500,
+  "recommendedBitrateKbps": 4500,
+  "deviceType": "yolobox-pro",
+  "deviceLabel": "YoloBox Pro",
+  "ndiName": "YOLOBOX-IN"
+}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(p.deviceType, 'yolobox-pro');
+    expect(p.displayDeviceLabel, 'YoloBox Pro');
+    expect(p.ndiName, 'YOLOBOX-IN');
+    expect(p.publishUrl, contains('yolobox'));
+  });
+
+  test('Hyper-V host falls back to hosts.lan', () {
+    const raw = '''
+{
+  "v": 1,
+  "app": "lte-cam-sender",
+  "mode": "direct",
+  "protocol": "srt",
+  "host": "172.31.213.70",
+  "port": 8890,
+  "streamid": "publish:liveu",
+  "srtUrl": "srt://172.31.213.70:8890?streamid=publish:liveu&latency=500",
+  "latencyMs": 500,
+  "recommendedBitrateKbps": 4000,
+  "hosts": {"lan": "192.168.10.200", "tailscale": "100.113.203.66"}
+}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(p.effectiveHost, '192.168.10.200');
+    expect(p.publishUrl, contains('192.168.10.200'));
+    expect(p.publishUrl, contains('mode=caller'));
+  });
 }
