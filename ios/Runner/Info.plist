@@ -14,7 +14,9 @@
 	<string>같은 Wi‑Fi의 LTE-NDI-Bridge(MediaMTX)로 실시간 송출하기 위해 로컬 네트워크 접근이 필요합니다.</string>
 	<key>NSBonjourServices</key>
 	<array>
+		<string>_rtmp._tcp</string>
 		<string>_rtsp._tcp</string>
+		<string>_srt._udp</string>
 		<string>_http._tcp</string>
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

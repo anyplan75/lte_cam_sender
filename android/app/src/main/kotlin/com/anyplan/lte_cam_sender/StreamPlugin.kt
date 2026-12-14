@@ -46,6 +46,10 @@ class StreamPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
 
   override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
     when (call.method) {
+      "startPreview", "stopPreview", "probeLocalNetwork" -> {
+        // iOS 미리보기/로컬망 프로브. Android는 GO LIVE 시 OpenGL 프리뷰와 함께 기동.
+        result.success(null)
+      }
       "start" -> start(call, result)
       "stop" -> {
         stopInternal()

@@ -35,6 +35,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   Future<void> _bootstrap() async {
     await Permission.camera.request();
+    await Permission.microphone.request();
+    // iOS 로컬 네트워크: Info.plist + Bonjour. 권한 API가 없어도 카메라 스캔 전 요청.
+    try {
+      await Permission.nearbyWifiDevices.request();
+    } catch (_) {}
     await _reload();
     if (mounted) setState(() => _loading = false);
   }

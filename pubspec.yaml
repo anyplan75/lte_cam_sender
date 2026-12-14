@@ -1,7 +1,7 @@
 name: lte_cam_sender
 description: LTE-Cam-Sender — 현장 폰 SRT/RTMP 송출 (브리지 QR 원클릭)
 publish_to: "none"
-version: 0.1.0+7
+version: 0.1.0+8
 
 environment:
   sdk: ^3.5.0
