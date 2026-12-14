@@ -3,6 +3,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../qr/connect_payload.dart';
+import '../services/native_streamer.dart';
 import '../services/profile_store.dart';
 import '../services/saved_device.dart';
 import 'advanced_sheet.dart';
@@ -19,6 +20,7 @@ class ConnectScreen extends StatefulWidget {
 
 class _ConnectScreenState extends State<ConnectScreen> {
   final _store = ProfileStore();
+  final _streamer = NativeStreamer();
   final _controller = MobileScannerController(detectionSpeed: DetectionSpeed.normal);
   List<SavedDevice> _devices = [];
   String? _selectedId;
@@ -36,10 +38,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
   Future<void> _bootstrap() async {
     await Permission.camera.request();
     await Permission.microphone.request();
-    // iOS 로컬 네트워크: Info.plist + Bonjour. 권한 API가 없어도 카메라 스캔 전 요청.
-    try {
-      await Permission.nearbyWifiDevices.request();
-    } catch (_) {}
+    // 첫 화면에서 로컬 네트워크 권한 다이얼로그 유도 (Bonjour+UDP 프로브)
+    await _streamer.probeLocalNetwork();
     await _reload();
     if (mounted) setState(() => _loading = false);
   }
@@ -82,6 +82,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _savePayload(ConnectPayload p, {String? name}) async {
+    // QR 저장 직후 다시 프로브 — 첫 연결 맥락에서 권한 다이얼로그
+    await _streamer.probeLocalNetwork();
     final d = await _store.upsertFromPayload(p, name: name);
     if (!mounted) return;
     setState(() {
@@ -102,6 +104,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   Future<void> _goLive([SavedDevice? device]) async {
     final d = device ?? _selected;
     if (d == null) return;
+    await _streamer.probeLocalNetwork();
     await _store.select(d.id);
     if (!mounted) return;
     setState(() => _selectedId = d.id);

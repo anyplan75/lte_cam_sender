@@ -1,7 +1,6 @@
 import AVFoundation
 import Flutter
 import HaishinKit
-import Network
 import SRTHaishinKit
 import UIKit
 
@@ -21,8 +20,6 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var muted = false
   private var previewRunning = false
   private var publishing = false
-  private var localNetBrowser: NWBrowser?
-
   /// PlatformView 가 붙일 미리보기 (플러그인 싱글톤)
   static weak var shared: StreamPlugin?
 
@@ -74,7 +71,7 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       Task { await applyBitrate(kbps: kbps) }
       result(nil)
     case "probeLocalNetwork":
-      probeLocalNetwork()
+      LocalNetworkProbe.trigger()
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
@@ -100,7 +97,7 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   }
 
   private func startPreview(result: @escaping FlutterResult) {
-    probeLocalNetwork()
+    LocalNetworkProbe.trigger()
     previewTask?.cancel()
     previewTask = Task { [weak self] in
       guard let self else { return }
@@ -140,7 +137,7 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       return
     }
 
-    probeLocalNetwork()
+    LocalNetworkProbe.trigger()
     startTask?.cancel()
     startTask = Task { [weak self] in
       guard let self else { return }
@@ -307,8 +304,6 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     mixer = nil
     previewRunning = false
     publishing = false
-    localNetBrowser?.cancel()
-    localNetBrowser = nil
     emit(["type": "state", "state": "idle"])
   }
 
@@ -317,19 +312,6 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     try session.setCategory(
       .playAndRecord, mode: .videoRecording, options: [.defaultToSpeaker, .allowBluetooth])
     try session.setActive(true)
-  }
-
-  /// iOS 로컬 네트워크 권한 다이얼로그 유도 (Bonjour browse)
-  private func probeLocalNetwork() {
-    if localNetBrowser != nil { return }
-    let params = NWParameters()
-    params.includePeerToPeer = true
-    let browser = NWBrowser(for: .bonjour(type: "_rtmp._tcp", domain: nil), using: params)
-    browser.stateUpdateHandler = { _ in }
-    browser.browseResultsChangedHandler = { _, _ in }
-    browser.start(queue: DispatchQueue.global(qos: .utility))
-    localNetBrowser = browser
-    // 권한 프롬프트용으로 유지. 송출/미리보기 종료 시 정리.
   }
 
   /// MediaMTX RTMP 경로 규칙
