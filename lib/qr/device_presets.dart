@@ -166,6 +166,24 @@ const kDeviceCompanies = <DeviceCompany>[
     productIds: ['yolobox-pro'],
   ),
   DeviceCompany(
+    id: 'apple',
+    label: 'Apple',
+    blurbKo: 'iPhone · LTE-Cam-Sender QR Direct',
+    productIds: ['iphone'],
+  ),
+  DeviceCompany(
+    id: 'samsung',
+    label: 'Samsung',
+    blurbKo: 'Galaxy · LTE-Cam-Sender QR Direct',
+    productIds: ['galaxy'],
+  ),
+  DeviceCompany(
+    id: 'android',
+    label: 'Android',
+    blurbKo: '기타 안드로이드 폰 · LTE-Cam-Sender QR Direct',
+    productIds: ['android-phone'],
+  ),
+  DeviceCompany(
     id: 'custom',
     label: '기타 / Custom',
     blurbKo: '목록에 없는 인코더 · SRT/RTMP 직접 지정',
@@ -399,6 +417,168 @@ const kDeviceProducts = <DeviceProduct>[
         ),
       ],
       tips: ['이메일이 없으면 스팸함·다른 브라우저.'],
+    ),
+  ),
+  DeviceProduct(
+    id: 'iphone',
+    companyId: 'apple',
+    label: 'iPhone (LTE-Cam-Sender)',
+    blurbKo: '아이폰 · QR Direct · 안정성 우선 720p',
+    characteristics: DeviceCharacteristics(
+      supportedProtocols: ['rtmp', 'srt'],
+      maxVideoBitrateKbps: 6000,
+      typicalResolutions: ['1280x720', '960x540', '640x360', '1920x1080'],
+      typicalFps: [30, 24],
+      bondingNoteKo: '본딩 없음. Wi‑Fi/LTE 단일 경로. 안정성 우선.',
+      lanVsBondedKo: 'Direct QR(RTMP) 권장. Relay는 고급.',
+      authFieldsKo: ['QR에 호스트·path 포함', 'Direct 보통 인증 없음'],
+      caveatsKo: [
+        '카메라·마이크 권한 필요',
+        '백그라운드·저전력 모드가 송출을 끊을 수 있음',
+        '저화질 프리셋 선택 가능',
+      ],
+    ),
+    bridgeDefaults: BridgeDefaults(
+      protocol: 'rtmp',
+      path: 'iphone',
+      ndiName: 'IPHONE-IN',
+      recommendedBitrateKbps: 1800,
+      width: 1280,
+      height: 720,
+      fps: 30,
+    ),
+    userFacingSetupGuide: UserFacingSetupGuide(
+      summary: '브리지 Direct QR을 스캔해 아이폰에서 송출합니다. 기본 720p·1.8Mbps.',
+      steps: [
+        SetupGuideStep(
+          title: '1. 브리지 Apple → iPhone',
+          detail: 'Direct 시작 후 QR 표시. path iphone · NDI IPHONE-IN.',
+        ),
+        SetupGuideStep(
+          title: '2. 이 앱에서 QR 스캔',
+          detail: '카메라/마이크 허용 → 송출. 저장 목록에 장비가 남습니다.',
+        ),
+        SetupGuideStep(
+          title: '3. 끊기면 저화질',
+          detail: '540p/360p 등 낮은 프리셋으로 안정성을 우선하세요.',
+        ),
+      ],
+      fieldMap: [
+        SetupFieldMap(
+          deviceField: 'QR Direct',
+          bridgeValue: 'host · 1935 · path iphone · rtmp',
+        ),
+        SetupFieldMap(
+          deviceField: 'NDI',
+          bridgeValue: 'IPHONE-IN',
+        ),
+      ],
+      tips: ['송출 중 앱을 앞에 두세요.', '기억된 장비로 재연결 가능.'],
+    ),
+  ),
+  DeviceProduct(
+    id: 'galaxy',
+    companyId: 'samsung',
+    label: 'Galaxy (LTE-Cam-Sender)',
+    blurbKo: '갤럭시 · QR Direct · 안정성 우선 720p',
+    characteristics: DeviceCharacteristics(
+      supportedProtocols: ['rtmp', 'srt'],
+      maxVideoBitrateKbps: 6000,
+      typicalResolutions: ['1280x720', '960x540', '640x360', '1920x1080'],
+      typicalFps: [30, 24],
+      bondingNoteKo: '본딩 없음. 배터리 최적화 예외 권장.',
+      lanVsBondedKo: 'Direct QR(RTMP). 같은 Wi‑Fi/Tailscale.',
+      authFieldsKo: ['QR Direct', 'Direct 보통 인증 없음'],
+      caveatsKo: [
+        '배터리 사용량 제한 없음으로 설정',
+        '저화질 프리셋 선택 가능',
+      ],
+    ),
+    bridgeDefaults: BridgeDefaults(
+      protocol: 'rtmp',
+      path: 'galaxy',
+      ndiName: 'GALAXY-IN',
+      recommendedBitrateKbps: 1800,
+      width: 1280,
+      height: 720,
+      fps: 30,
+    ),
+    userFacingSetupGuide: UserFacingSetupGuide(
+      summary: '브리지 Direct QR을 갤럭시에서 스캔합니다. 기본 720p·1.8Mbps.',
+      steps: [
+        SetupGuideStep(
+          title: '1. 브리지 Samsung → Galaxy',
+          detail: 'path galaxy · NDI GALAXY-IN · Direct QR.',
+        ),
+        SetupGuideStep(
+          title: '2. 권한·배터리',
+          detail: '카메라/마이크 허용, 배터리 최적화 예외.',
+        ),
+        SetupGuideStep(
+          title: '3. 스캔·송출',
+          detail: 'QR 스캔 후 송출. 끊기면 저화질.',
+        ),
+      ],
+      fieldMap: [
+        SetupFieldMap(
+          deviceField: 'QR Direct',
+          bridgeValue: 'path galaxy · rtmp · 1935',
+        ),
+        SetupFieldMap(
+          deviceField: 'NDI',
+          bridgeValue: 'GALAXY-IN',
+        ),
+      ],
+      tips: ['원 UI 절전이 강하면 화면 켠 채 송출.'],
+    ),
+  ),
+  DeviceProduct(
+    id: 'android-phone',
+    companyId: 'android',
+    label: 'Android 폰 (LTE-Cam-Sender)',
+    blurbKo: '기타 안드로이드 · QR Direct · 안정성 우선',
+    characteristics: DeviceCharacteristics(
+      supportedProtocols: ['rtmp', 'srt'],
+      maxVideoBitrateKbps: 6000,
+      typicalResolutions: ['1280x720', '960x540', '640x360', '1920x1080'],
+      typicalFps: [30, 24],
+      bondingNoteKo: '본딩 없음. OEM 절전 예외 확인.',
+      lanVsBondedKo: 'Direct QR 권장.',
+      authFieldsKo: ['QR Direct'],
+      caveatsKo: ['저화질 프리셋 선택 가능', '제조사별 권한 메뉴 상이'],
+    ),
+    bridgeDefaults: BridgeDefaults(
+      protocol: 'rtmp',
+      path: 'android',
+      ndiName: 'ANDROID-IN',
+      recommendedBitrateKbps: 1500,
+      width: 1280,
+      height: 720,
+      fps: 30,
+    ),
+    userFacingSetupGuide: UserFacingSetupGuide(
+      summary: '목록에 없는 안드로이드 폰용. Direct QR · 기본 1.5Mbps.',
+      steps: [
+        SetupGuideStep(
+          title: '1. 브리지 Android → Android 폰',
+          detail: 'path android · NDI ANDROID-IN.',
+        ),
+        SetupGuideStep(
+          title: '2. QR 스캔·송출',
+          detail: '권한 허용 후 스캔. 끊기면 저화질.',
+        ),
+      ],
+      fieldMap: [
+        SetupFieldMap(
+          deviceField: 'QR Direct',
+          bridgeValue: 'path android',
+        ),
+        SetupFieldMap(
+          deviceField: 'NDI',
+          bridgeValue: 'ANDROID-IN',
+        ),
+      ],
+      tips: ['아이폰/갤럭시면 해당 회사 제품을 쓰세요.'],
     ),
   ),
   DeviceProduct(

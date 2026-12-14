@@ -8,7 +8,21 @@ void main() {
     expect(productsForCompany('liveu').map((p) => p.id), ['liveu', 'liveu-plus']);
     expect(productsForCompany('teradek').single.id, 'vidiu-go');
     expect(productsForCompany('yololiv').single.id, 'yolobox-pro');
+    expect(productsForCompany('apple').single.id, 'iphone');
+    expect(productsForCompany('samsung').single.id, 'galaxy');
+    expect(productsForCompany('android').single.id, 'android-phone');
     expect(companyIdForDevice('vidiu-go'), 'teradek');
+    expect(companyIdForDevice('iphone'), 'apple');
+  });
+
+  test('폰 제품 Direct 기본값', () {
+    final iphone = productById('iphone');
+    expect(iphone.bridgeDefaults.protocol, 'rtmp');
+    expect(iphone.bridgeDefaults.path, 'iphone');
+    expect(iphone.bridgeDefaults.ndiName, 'IPHONE-IN');
+    expect(iphone.userFacingSetupGuide.formatFull(), contains('QR'));
+    expect(productById('galaxy').bridgeDefaults.path, 'galaxy');
+    expect(productById('android-phone').bridgeDefaults.recommendedBitrateKbps, 1500);
   });
 
   test('제품 기본값·세팅 안내 존재', () {
