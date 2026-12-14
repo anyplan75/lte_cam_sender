@@ -1,25 +1,37 @@
 package com.anyplan.lte_cam_sender
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.pedro.common.ConnectChecker
+import com.pedro.common.VideoCodec
+import com.pedro.library.rtmp.RtmpCamera2
+import com.pedro.library.srt.SrtCamera2
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Android 송출 브리지.
- * 다음 단계: RootEncoder(SRT/RTMP) 연결.
- * 지금은 MethodChannel/EventChannel 골격 + 명시적 미구현 응답.
+ * Android 송출: RootEncoder SrtCamera2 / RtmpCamera2
  */
-class StreamPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+class StreamPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler,
+  ConnectChecker {
   private lateinit var method: MethodChannel
   private lateinit var events: EventChannel
+  private lateinit var appContext: Context
   private var sink: EventChannel.EventSink? = null
   private val main = Handler(Looper.getMainLooper())
-  private var running = false
+
+  private var srt: SrtCamera2? = null
+  private var rtmp: RtmpCamera2? = null
+  private var protocol: String = "srt"
+  private var muted: Boolean = false
+  private var pendingResult: MethodChannel.Result? = null
+  private var startSucceeded = false
 
   override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+    appContext = binding.applicationContext
     method = MethodChannel(binding.binaryMessenger, "com.anyplan.lte_cam_sender/stream")
     events = EventChannel(binding.binaryMessenger, "com.anyplan.lte_cam_sender/stream_events")
     method.setMethodCallHandler(this)
@@ -27,29 +39,182 @@ class StreamPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
   }
 
   override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+    stopInternal()
     method.setMethodCallHandler(null)
     events.setStreamHandler(null)
   }
 
   override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
     when (call.method) {
-      "start" -> {
-        val url = call.argument<String>("url") ?: ""
-        // TODO: RootEncoder SRT Caller / RTMP publish
-        running = false
-        result.error(
-          "not_implemented",
-          "RootEncoder 연동 전입니다. url=$url — docs/native-setup.md 참고",
-          null
-        )
-      }
+      "start" -> start(call, result)
       "stop" -> {
-        running = false
+        stopInternal()
         result.success(null)
       }
-      "setMuted", "setBitrate" -> result.success(null)
+      "setMuted" -> {
+        muted = call.argument<Boolean>("muted") ?: false
+        try {
+          if (muted) {
+            srt?.disableAudio()
+            rtmp?.disableAudio()
+          } else {
+            srt?.enableAudio()
+            rtmp?.enableAudio()
+          }
+        } catch (_: Exception) {
+        }
+        result.success(null)
+      }
+      "setBitrate" -> {
+        val kbps = call.argument<Int>("bitrateKbps") ?: return result.success(null)
+        val bps = kbps * 1024
+        try {
+          srt?.setVideoBitrateOnFly(bps)
+          rtmp?.setVideoBitrateOnFly(bps)
+        } catch (_: Exception) {
+        }
+        result.success(null)
+      }
       else -> result.notImplemented()
     }
+  }
+
+  private fun start(call: MethodCall, result: MethodChannel.Result) {
+    val url = call.argument<String>("url") ?: ""
+    protocol = (call.argument<String>("protocol") ?: "srt").lowercase()
+    val width = call.argument<Int>("width") ?: 1280
+    val height = call.argument<Int>("height") ?: 720
+    val fps = call.argument<Int>("fps") ?: 30
+    val bitrateKbps = call.argument<Int>("bitrateKbps") ?: 4000
+    val codec = (call.argument<String>("codec") ?: "h264").lowercase()
+    muted = call.argument<Boolean>("muted") ?: false
+
+    if (url.isBlank()) {
+      result.error("invalid_url", "송출 URL이 비어 있습니다", null)
+      return
+    }
+
+    stopInternal()
+    pendingResult = result
+    startSucceeded = false
+
+    try {
+      val bitrate = bitrateKbps * 1024
+      if (protocol == "rtmp") {
+        val cam = RtmpCamera2(appContext, this)
+        rtmp = cam
+        if (codec == "hevc" || codec == "h265") {
+          cam.setVideoCodec(VideoCodec.H265)
+        } else {
+          cam.setVideoCodec(VideoCodec.H264)
+        }
+        if (!cam.prepareVideo(width, height, fps, bitrate, 2, 0)) {
+          failStart("prepare_video", "비디오 인코더 준비 실패")
+          return
+        }
+        if (!muted && !cam.prepareAudio()) {
+          failStart("prepare_audio", "오디오 인코더 준비 실패")
+          return
+        }
+        cam.startStream(url)
+      } else {
+        val cam = SrtCamera2(appContext, this)
+        srt = cam
+        if (codec == "hevc" || codec == "h265") {
+          cam.setVideoCodec(VideoCodec.H265)
+        } else {
+          cam.setVideoCodec(VideoCodec.H264)
+        }
+        if (!cam.prepareVideo(width, height, fps, bitrate, 2, 0)) {
+          failStart("prepare_video", "비디오 인코더 준비 실패")
+          return
+        }
+        if (!muted && !cam.prepareAudio()) {
+          failStart("prepare_audio", "오디오 인코더 준비 실패")
+          return
+        }
+        cam.startStream(url)
+      }
+      emit(mapOf("type" to "state", "state" to "connecting"))
+      // 연결 성공/실패는 ConnectChecker 콜백에서 pendingResult 완료
+      main.postDelayed({
+        if (!startSucceeded && pendingResult != null) {
+          // 아직 콜백 없으면 타임아웃으로 간주하지 않고 connecting 유지 — RootEncoder가 곧 응답
+        }
+      }, 100)
+    } catch (e: Exception) {
+      failStart(classifyNative(e.message ?: e.toString()), e.message ?: "start 실패")
+    }
+  }
+
+  private fun stopInternal() {
+    try {
+      srt?.stopStream()
+    } catch (_: Exception) {
+    }
+    try {
+      rtmp?.stopStream()
+    } catch (_: Exception) {
+    }
+    srt = null
+    rtmp = null
+    emit(mapOf("type" to "state", "state" to "idle"))
+  }
+
+  private fun failStart(code: String, message: String) {
+    val r = pendingResult
+    pendingResult = null
+    stopInternal()
+    emit(mapOf("type" to "error", "code" to code, "message" to message))
+    r?.error(code, message, null)
+  }
+
+  private fun completeStartOk() {
+    startSucceeded = true
+    val r = pendingResult
+    pendingResult = null
+    emit(mapOf("type" to "state", "state" to "streaming"))
+    r?.success(null)
+  }
+
+  // --- ConnectChecker ---
+  override fun onConnectionStarted(url: String) {
+    emit(mapOf("type" to "state", "state" to "connecting", "url" to url))
+  }
+
+  override fun onConnectionSuccess() {
+    completeStartOk()
+  }
+
+  override fun onConnectionFailed(reason: String) {
+    val code = classifyNative(reason)
+    val r = pendingResult
+    pendingResult = null
+    stopInternal()
+    emit(mapOf("type" to "error", "code" to code, "message" to reason))
+    r?.error(code, reason, null)
+  }
+
+  override fun onNewBitrate(bitrate: Long) {
+    val mbps = bitrate.toDouble() / 1_000_000.0
+    emit(mapOf("type" to "stats", "bitrateMbps" to mbps))
+  }
+
+  override fun onDisconnect() {
+    emit(mapOf("type" to "state", "state" to "idle"))
+  }
+
+  override fun onAuthError() {
+    val reason = "authentication failed"
+    val r = pendingResult
+    pendingResult = null
+    stopInternal()
+    emit(mapOf("type" to "error", "code" to "auth_failed", "message" to reason))
+    r?.error("auth_failed", reason, null)
+  }
+
+  override fun onAuthSuccess() {
+    // RTMP auth OK — connection success follows
   }
 
   override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -62,5 +227,19 @@ class StreamPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
 
   private fun emit(map: Map<String, Any?>) {
     main.post { sink?.success(map) }
+  }
+
+  companion object {
+    fun classifyNative(msg: String): String {
+      val m = msg.lowercase()
+      return when {
+        m.contains("auth") || m.contains("401") || m.contains("forbidden") -> "auth_failed"
+        m.contains("timed out") || m.contains("timeout") -> "stream_timeout"
+        m.contains("refused") || m.contains("econnrefused") || m.contains("blocked") -> "port_blocked"
+        m.contains("unreachable") || m.contains("no route") || m.contains("unknown host") ||
+          m.contains("enotfound") || m.contains("network is unreachable") -> "host_unreachable"
+        else -> "unknown"
+      }
+    }
   }
 }
