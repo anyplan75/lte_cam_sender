@@ -325,10 +325,11 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     let params = NWParameters()
     params.includePeerToPeer = true
     let browser = NWBrowser(for: .bonjour(type: "_rtmp._tcp", domain: nil), using: params)
-    browser.stateUpdateHandler = { _, _ in }
-    browser.start(queue: .global(qos: .utility))
+    browser.stateUpdateHandler = { _ in }
+    browser.browseResultsChangedHandler = { _, _ in }
+    browser.start(queue: DispatchQueue.global(qos: .utility))
     localNetBrowser = browser
-    // 짧게 켠 뒤 유지(권한 프롬프트용). 송출 종료 시 정리.
+    // 권한 프롬프트용으로 유지. 송출/미리보기 종료 시 정리.
   }
 
   /// MediaMTX RTMP 경로 규칙
