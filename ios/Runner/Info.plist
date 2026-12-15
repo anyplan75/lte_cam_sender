@@ -2,6 +2,24 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- HTTPS/표준 암호만 사용 → TestFlight 수출준수 질문 생략 -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>LTE 카메라 송출을 위해 카메라가 필요합니다.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>LTE 카메라 송출을 위해 마이크가 필요합니다.</string>
+	<!-- iOS 로컬 네트워크 권한(설정에 "로컬 네트워크" 토글). Bonjour 타입은 프로브와 일치해야 다이얼로그가 뜸 -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>같은 Wi‑Fi의 LTE-NDI-Bridge(MediaMTX)로 카메라 영상을 보내려면 로컬 네트워크 접근이 필요합니다. 허용해 주세요.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<!-- LocalNetworkProbe 전용(광고+검색으로 권한 다이얼로그 유도) -->
+		<string>_lte-cam-sender._tcp</string>
+		<string>_rtmp._tcp</string>
+		<string>_rtsp._tcp</string>
+		<string>_http._tcp</string>
+	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
