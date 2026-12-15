@@ -14,3 +14,4 @@ secrets/
 EXE/
 **/Pods/
 **/DerivedData/
+ios/.xcode.env.local
