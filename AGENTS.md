@@ -19,6 +19,15 @@ flutter test
 flutter run
 ```
 
+## 전역 앱 보호 및 아키텍처 절대 규칙
+
+1. **릴레이 자격 증명:** QR의 `ticketId`가 있으면 GO LIVE 직전 `redeemBaseUrl`로 교환. 장기 토큰을 SharedPreferences 평문에 두지 않음(`flutter_secure_storage`).
+2. **Direct는 오프라인:** 티켓/API 없이 LAN·Tailscale QR만으로 송출 가능해야 함.
+3. **릴리즈 빌드:** `--obfuscate --split-debug-info=…` 사용. 심볼은 사내만 보관.
+4. **Android 서명:** release는 debug 키 금지. `android/key.properties`(git 제외) 사용.
+5. **OSS:** `NOTICE` · HaishinKit(BSD) · RootEncoder(Apache-2.0) 고지 유지.
+6. **카탈로그:** 번들 `device_presets.dart` 폴백 + 선택적 원격 캐시.
+
 ## 꼭 지킬 것
 
 - 기본 UX는 **QR 스캔 → 송출**. IP 수동 입력은 고급만.

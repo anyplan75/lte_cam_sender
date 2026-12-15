@@ -1,0 +1,5 @@
+# 이 파일을 android/key.properties 로 복사하고 값을 채우세요. git에 올리지 마세요.
+storePassword=
+keyPassword=
+keyAlias=
+storeFile=../keystore/lte-cam-sender-upload.jks

@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'device_presets.dart';
 
-/// LTE-NDI-Bridge 와 공유하는 QR JSON 스키마 v1 (+ 기기 확장 필드)
+/// LTE-NDI-Bridge 와 공유하는 QR JSON 스키마 v1 (+ 기기·티켓 확장)
 class ConnectPayload {
   static const schemaVersion = 1;
   static const appId = 'lte-cam-sender';
@@ -27,6 +27,10 @@ class ConnectPayload {
   final String? deviceLabel;
   final String? ndiName;
   final String? connectionId;
+  /// Relay: 장기 토큰 대신 단기 티켓
+  final String? ticketId;
+  final String? redeemBaseUrl;
+  final int? ticketExpiresAtMs;
 
   const ConnectPayload({
     required this.v,
@@ -48,7 +52,17 @@ class ConnectPayload {
     this.deviceLabel,
     this.ndiName,
     this.connectionId,
+    this.ticketId,
+    this.redeemBaseUrl,
+    this.ticketExpiresAtMs,
   });
+
+  bool get needsTicketRedeem =>
+      mode == 'relay' &&
+      ticketId != null &&
+      ticketId!.trim().isNotEmpty &&
+      redeemBaseUrl != null &&
+      redeemBaseUrl!.trim().isNotEmpty;
 
   bool get isDirect => mode == 'direct';
   bool get isSrt => protocol == 'srt';
@@ -103,6 +117,39 @@ class ConnectPayload {
     return 'rtmp://$h:$port/$p';
   }
 
+  /// 티켓 교환 후 URL이 채워진 복사본
+  ConnectPayload withRedeemed({
+    String? srtUrl,
+    String? rtmpUrl,
+    String? streamid,
+    String? path,
+  }) {
+    return ConnectPayload(
+      v: v,
+      app: app,
+      mode: mode,
+      protocol: protocol,
+      host: host,
+      port: port,
+      streamid: streamid ?? this.streamid,
+      path: path ?? this.path,
+      srtUrl: srtUrl ?? this.srtUrl,
+      rtmpUrl: rtmpUrl ?? this.rtmpUrl,
+      latencyMs: latencyMs,
+      recommendedBitrateKbps: recommendedBitrateKbps,
+      note: note,
+      hostLan: hostLan,
+      hostTailscale: hostTailscale,
+      deviceType: deviceType,
+      deviceLabel: deviceLabel,
+      ndiName: ndiName,
+      connectionId: connectionId,
+      ticketId: ticketId,
+      redeemBaseUrl: redeemBaseUrl,
+      ticketExpiresAtMs: ticketExpiresAtMs,
+    );
+  }
+
   static String _ensureSrtCallerMode(String url) {
     if (url.contains('mode=')) return url;
     return url.contains('?') ? '$url&mode=caller' : '$url?mode=caller';
@@ -143,6 +190,9 @@ class ConnectPayload {
         if (deviceLabel != null) 'deviceLabel': deviceLabel,
         if (ndiName != null) 'ndiName': ndiName,
         if (connectionId != null) 'connectionId': connectionId,
+        if (ticketId != null) 'ticketId': ticketId,
+        if (redeemBaseUrl != null) 'redeemBaseUrl': redeemBaseUrl,
+        if (ticketExpiresAtMs != null) 'ticketExpiresAtMs': ticketExpiresAtMs,
       };
 
   static ConnectPayload? tryParse(String raw) {
@@ -184,6 +234,9 @@ class ConnectPayload {
         deviceLabel: j['deviceLabel'] as String?,
         ndiName: j['ndiName'] as String?,
         connectionId: j['connectionId'] as String?,
+        ticketId: j['ticketId'] as String?,
+        redeemBaseUrl: j['redeemBaseUrl'] as String?,
+        ticketExpiresAtMs: (j['ticketExpiresAtMs'] as num?)?.toInt(),
       );
     } catch (_) {
       return null;
@@ -224,6 +277,9 @@ class ConnectPayload {
       deviceLabel: deviceLabel ?? this.deviceLabel,
       ndiName: ndiName ?? this.ndiName,
       connectionId: connectionId,
+      ticketId: ticketId,
+      redeemBaseUrl: redeemBaseUrl,
+      ticketExpiresAtMs: ticketExpiresAtMs,
     );
   }
 }

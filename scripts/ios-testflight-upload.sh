@@ -107,10 +107,15 @@ PLIST
 
 echo "== Flutter release ios (${MARKETING_VERSION}+${CURRENT_PROJECT_VERSION}) =="
 flutter pub get 2>&1 | redact_log
+SYMBOLS_DIR="$BUILD_DIR/symbols"
+mkdir -p "$SYMBOLS_DIR"
 flutter build ios --release --no-codesign \
+  --obfuscate \
+  --split-debug-info="$SYMBOLS_DIR" \
   --build-name="$MARKETING_VERSION" \
   --build-number="$CURRENT_PROJECT_VERSION" \
   2>&1 | redact_log
+echo "Dart 심볼(사내 보관): $SYMBOLS_DIR"
 
 echo "== Archive ${BUNDLE_ID} ${MARKETING_VERSION} (${CURRENT_PROJECT_VERSION}) =="
 rm -rf "$ARCHIVE_PATH"
