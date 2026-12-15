@@ -60,26 +60,28 @@ class ConnectPayload {
     return presetById(deviceType).label;
   }
 
+  /// Hyper-V Default Switch(172.31)만 아이폰 Wi‑Fi에서 거의 도달 불가.
+  /// 172.16–30 은 맥북/호텔 Wi‑Fi에 흔하므로 여기서 바꾸면 안 됨
+  /// (바꾸면 Tailscale 100.x 로 떨어져 MediaMTX와 어긋남).
   static bool isLikelyUnreachableLan(String ip) {
-    final p = ip.split('.');
-    if (p.length != 4) return false;
-    if (ip.startsWith('172.31.')) return true;
-    final a = int.tryParse(p[0]) ?? 0;
-    final b = int.tryParse(p[1]) ?? 0;
-    if (a == 172 && b >= 16 && b <= 30) return true;
-    return false;
+    return ip.startsWith('172.31.');
   }
+
+  static bool _isTailscaleOrCgnat(String ip) => ip.startsWith('100.');
 
   String get effectiveHost {
     if (!isDirect) return host;
     if (!isLikelyUnreachableLan(host)) return host;
+    // Hyper-V host → hosts.lan(192.168/10 등)만 우선. Tailscale로 함부로 바꾸지 않음.
     final lan = hostLan?.trim();
     if (lan != null &&
         lan.isNotEmpty &&
         lan != host &&
-        !isLikelyUnreachableLan(lan)) {
+        !isLikelyUnreachableLan(lan) &&
+        !_isTailscaleOrCgnat(lan)) {
       return lan;
     }
+    // lan 후보가 없을 때만 Tailscale
     final ts = hostTailscale?.trim();
     if (ts != null && ts.isNotEmpty) return ts;
     return host;

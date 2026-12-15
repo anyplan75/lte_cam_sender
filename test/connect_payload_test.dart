@@ -92,4 +92,25 @@ void main() {
     expect(p.publishUrl, contains('192.168.10.200'));
     expect(p.publishUrl, contains('mode=caller'));
   });
+
+  test('MacBook Wi-Fi 172.30 은 Tailscale로 바꾸지 않음', () {
+    const raw = '''
+{
+  "v": 1,
+  "app": "lte-cam-sender",
+  "mode": "direct",
+  "protocol": "rtmp",
+  "host": "172.30.1.45",
+  "port": 1935,
+  "path": "iphone",
+  "rtmpUrl": "rtmp://172.30.1.45:1935/iphone",
+  "latencyMs": 500,
+  "recommendedBitrateKbps": 1800,
+  "hosts": {"lan": "172.30.1.45", "tailscale": "100.89.5.109"}
+}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(p.effectiveHost, '172.30.1.45');
+    expect(p.publishUrl, 'rtmp://172.30.1.45:1935/iphone');
+  });
 }

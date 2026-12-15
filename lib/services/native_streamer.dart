@@ -148,7 +148,7 @@ extension StreamFailCodeKo on StreamFailCode {
   String get messageKo {
     switch (this) {
       case StreamFailCode.hostUnreachable:
-        return '호스트에 닿지 않습니다. 아이폰과 브리지 PC가 같은 Wi‑Fi인지 확인하세요. QR이 172.31.x(Hyper-V)면 브리지에서 LAN을 192.168.x로 바꾸거나 Tailscale을 고르세요. 셀룰러만으로는 Direct 불가. 로컬 네트워크 권한 허용.';
+        return '호스트에 닿지 않습니다. 아이폰과 브리지가 같은 Wi‑Fi인지 확인하세요. QR이 172.31.x(Hyper-V)면 브리지 LAN을 192.168.x로 바꾸세요. Tailscale 100.x는 폰에도 Tailscale이 있을 때만. 셀룰러만으로는 Direct 불가. 로컬 네트워크 권한 허용.';
       case StreamFailCode.portBlocked:
         return '연결이 거절되었습니다. Mac/PC에서 MediaMTX(Direct)가 떠 있는지, 방화벽 TCP 1935·UDP 8890 허용을 확인하세요.';
       case StreamFailCode.streamTimeout:
