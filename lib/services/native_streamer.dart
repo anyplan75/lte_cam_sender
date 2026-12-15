@@ -175,6 +175,7 @@ enum StreamerEventKind { stats, state, error }
 class StreamerEvent {
   final StreamerEventKind kind;
   final String? message;
+  final String? detail;
   final StreamFailCode? code;
   final double? bitrateMbps;
   final double? audioDb;
@@ -184,6 +185,7 @@ class StreamerEvent {
   StreamerEvent({
     required this.kind,
     this.message,
+    this.detail,
     this.code,
     this.bitrateMbps,
     this.audioDb,
@@ -201,7 +203,11 @@ class StreamerEvent {
       );
     }
     if (t == 'state') {
-      return StreamerEvent(kind: StreamerEventKind.state, message: m['state'] as String?);
+      return StreamerEvent(
+        kind: StreamerEventKind.state,
+        message: m['state'] as String?,
+        detail: m['message'] as String?,
+      );
     }
     return StreamerEvent(
       kind: StreamerEventKind.stats,

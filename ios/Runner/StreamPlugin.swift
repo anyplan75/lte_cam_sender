@@ -18,9 +18,20 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var startTask: Task<Void, Never>?
   private var previewTask: Task<Void, Never>?
   private var statsTask: Task<Void, Never>?
+  private var statusWatchTask: Task<Void, Never>?
+  private var reconnectTask: Task<Void, Never>?
   private var muted = false
   private var previewRunning = false
   private var publishing = false
+  /// 사용자가 GO LIVE 유지 중이면 끊겨도 자동 재연결
+  private var wantLive = false
+  private var liveUrl = ""
+  private var liveProtocol = "rtmp"
+  private var liveWidth = 854
+  private var liveHeight = 480
+  private var liveFps = 30
+  private var liveBitrateKbps = 800
+  private var reconnectAttempt = 0
   /// PlatformView 가 붙일 미리보기 (플러그인 싱글톤)
   static weak var shared: StreamPlugin?
 
@@ -49,16 +60,16 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     case "stopPreview":
       previewTask?.cancel()
       previewTask = nil
-      startTask?.cancel()
-      startTask = nil
+      cancelLiveTasks()
+      wantLive = false
       Task { await stopAllInternal() }
       result(nil)
     case "start":
       start(call: call, result: result)
     case "stop":
       // 송출만 중지 · 미리보기는 유지
-      startTask?.cancel()
-      startTask = nil
+      wantLive = false
+      cancelLiveTasks()
       Task { await stopPublishInternal(keepPreview: true) }
       result(nil)
     case "setMuted":
@@ -121,6 +132,17 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 
+  private func cancelLiveTasks() {
+    startTask?.cancel()
+    startTask = nil
+    statusWatchTask?.cancel()
+    statusWatchTask = nil
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    statsTask?.cancel()
+    statsTask = nil
+  }
+
   private func start(call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any]
     let url = args?["url"] as? String ?? ""
@@ -138,43 +160,133 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       return
     }
 
+    liveUrl = url
+    liveProtocol = protocolName
+    liveWidth = width
+    liveHeight = height
+    liveFps = fps
+    liveBitrateKbps = bitrateKbps
+    wantLive = true
+    reconnectAttempt = 0
+
     LocalNetworkProbe.trigger()
-    startTask?.cancel()
+    cancelLiveTasks()
     startTask = Task { [weak self] in
       guard let self else { return }
       do {
-        // 기존 송출만 정리 (미리보기 유지)
-        await self.stopPublishInternal(keepPreview: true)
-        try self.configureAudioSession()
-        self.emit(["type": "state", "state": "connecting"])
-
-        try await self.ensureMixerRunning(attachAudio: !self.muted)
-        guard let mixer = self.mixer else {
-          throw StreamPluginError.invalidUrl
-        }
-        await mixer.setFrameRate(Float64(fps))
-        await self.bindPreviewToMixer()
-
-        if protocolName == "rtmp" {
-          try await self.startRtmp(
-            url: url, mixer: mixer, width: width, height: height, bitrateKbps: bitrateKbps)
-        } else {
-          try await self.startSrt(
-            url: url, mixer: mixer, width: width, height: height, bitrateKbps: bitrateKbps)
-        }
-
-        self.publishing = true
-        self.startStatsLoop()
-        self.emit(["type": "state", "state": "streaming"])
+        try await self.publishOnce()
         await MainActor.run { result(nil) }
       } catch is CancellationError {
         await MainActor.run { result(nil) }
       } catch {
+        self.wantLive = false
         let code = Self.classify(error.localizedDescription)
         await self.stopPublishInternal(keepPreview: true)
         self.emit(["type": "error", "code": code, "message": error.localizedDescription])
         await MainActor.run {
           result(FlutterError(code: code, message: error.localizedDescription, details: nil))
+        }
+      }
+    }
+  }
+
+  /// 한 번 연결·게시. 성공 시 상태 감시·통계 시작.
+  private func publishOnce() async throws {
+    await stopPublishInternal(keepPreview: true)
+    try configureAudioSession()
+    emit(["type": "state", "state": reconnectAttempt > 0 ? "reconnecting" : "connecting"])
+
+    try await ensureMixerRunning(attachAudio: !muted)
+    guard let mixer else {
+      throw StreamPluginError.invalidUrl
+    }
+    await mixer.setFrameRate(Float64(liveFps))
+    await bindPreviewToMixer()
+
+    if liveProtocol == "rtmp" {
+      try await startRtmp(
+        url: liveUrl, mixer: mixer, width: liveWidth, height: liveHeight,
+        bitrateKbps: liveBitrateKbps)
+      watchRtmpStatus()
+    } else {
+      try await startSrt(
+        url: liveUrl, mixer: mixer, width: liveWidth, height: liveHeight,
+        bitrateKbps: liveBitrateKbps)
+      watchSrtConnected()
+    }
+
+    publishing = true
+    reconnectAttempt = 0
+    startStatsLoop()
+    emit(["type": "state", "state": "streaming"])
+  }
+
+  private func watchRtmpStatus() {
+    statusWatchTask?.cancel()
+    guard let connection = rtmpConnection else { return }
+    statusWatchTask = Task { [weak self] in
+      guard let self else { return }
+      for await event in await connection.status {
+        if Task.isCancelled || !self.wantLive { return }
+        let code = event.code
+        let closed =
+          code == RTMPConnection.Code.connectClosed.rawValue
+          || code == RTMPConnection.Code.connectFailed.rawValue
+          || code == RTMPConnection.Code.connectIdleTimeOut.rawValue
+          || code == RTMPConnection.Code.connectAppshutdown.rawValue
+        if closed {
+          self.scheduleAutoReconnect(reason: code)
+          return
+        }
+      }
+    }
+  }
+
+  /// SRT는 status 스트림이 약해서 connected 폴링으로 끊김을 감지합니다.
+  private func watchSrtConnected() {
+    statusWatchTask?.cancel()
+    guard let connection = srtConnection else { return }
+    statusWatchTask = Task { [weak self] in
+      guard let self else { return }
+      // 연결 안정화 여유
+      try? await Task.sleep(nanoseconds: 2_000_000_000)
+      while !Task.isCancelled && self.wantLive {
+        let ok = await connection.connected
+        if !ok {
+          self.scheduleAutoReconnect(reason: "srt_disconnected")
+          return
+        }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+      }
+    }
+  }
+
+  private func scheduleAutoReconnect(reason: String) {
+    guard wantLive else { return }
+    if reconnectTask != nil { return }
+    publishing = false
+    statsTask?.cancel()
+    statsTask = nil
+    reconnectAttempt += 1
+    let delayNs = UInt64(min(8, max(1, reconnectAttempt)) * 1_000_000_000)
+    emit([
+      "type": "state",
+      "state": "reconnecting",
+      "message": "재연결 \(reconnectAttempt) · \(reason)",
+    ])
+    reconnectTask = Task { [weak self] in
+      guard let self else { return }
+      try? await Task.sleep(nanoseconds: delayNs)
+      self.reconnectTask = nil
+      guard !Task.isCancelled, self.wantLive else { return }
+      do {
+        try await self.publishOnce()
+      } catch is CancellationError {
+        // ignore
+      } catch {
+        // 계속 재시도 (사용자가 정지할 때까지)
+        if self.wantLive {
+          self.scheduleAutoReconnect(reason: error.localizedDescription)
         }
       }
     }
@@ -293,6 +405,8 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private func stopPublishInternal(keepPreview: Bool) async {
     statsTask?.cancel()
     statsTask = nil
+    statusWatchTask?.cancel()
+    statusWatchTask = nil
     if let stream = srtStream {
       await stream.close()
     }
@@ -311,8 +425,11 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     rtmpConnection = nil
     publishing = false
 
+    // wantLive면 재연결 중이라 preview 상태로 올리지 않음(UI가 LIVE 유지)
     if keepPreview {
-      emit(["type": "state", "state": previewRunning ? "preview" : "idle"])
+      if !wantLive {
+        emit(["type": "state", "state": previewRunning ? "preview" : "idle"])
+      }
       return
     }
     await stopAllInternal()

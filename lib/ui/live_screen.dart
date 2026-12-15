@@ -85,6 +85,27 @@ class _LiveScreenState extends State<LiveScreen> {
       _clock?.cancel();
       return;
     }
+    if (e.kind == StreamerEventKind.state) {
+      final s = e.message ?? '';
+      if (s == 'reconnecting') {
+        setState(() {
+          _live = true;
+          _failMessage = e.detail ?? '재연결 중…';
+        });
+        return;
+      }
+      if (s == 'streaming') {
+        setState(() {
+          _live = true;
+          _failMessage = null;
+        });
+        return;
+      }
+      if (s == 'preview' || s == 'idle') {
+        // 네이티브가 송출만 멈춘 경우(자동 재연결 중이면 reconnecting이 옴)
+        return;
+      }
+    }
     if (e.kind == StreamerEventKind.stats) {
       setState(() {
         _bitrateMbps = e.bitrateMbps ?? _bitrateMbps;
