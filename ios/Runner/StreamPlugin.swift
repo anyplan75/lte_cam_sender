@@ -17,6 +17,7 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var rtmpStream: RTMPStream?
   private var startTask: Task<Void, Never>?
   private var previewTask: Task<Void, Never>?
+  private var statsTask: Task<Void, Never>?
   private var muted = false
   private var previewRunning = false
   private var publishing = false
@@ -163,6 +164,7 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         }
 
         self.publishing = true
+        self.startStatsLoop()
         self.emit(["type": "state", "state": "streaming"])
         await MainActor.run { result(nil) }
       } catch is CancellationError {
@@ -268,7 +270,29 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 
+  /// HaishinKit RTMPStream.info.byteCount → Flutter 통계(Mbps). 없으면 UI가 항상 0.0.
+  private func startStatsLoop() {
+    statsTask?.cancel()
+    statsTask = Task { [weak self] in
+      var lastBytes = 0
+      while let self, !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        guard self.publishing else { continue }
+        if let stream = self.rtmpStream {
+          let info = await stream.info
+          let total = info.byteCount
+          let delta = max(0, total - lastBytes)
+          lastBytes = total
+          let mbps = (Double(delta) * 8.0) / 1_000_000.0
+          self.emit(["type": "stats", "bitrateMbps": mbps])
+        }
+      }
+    }
+  }
+
   private func stopPublishInternal(keepPreview: Bool) async {
+    statsTask?.cancel()
+    statsTask = nil
     if let stream = srtStream {
       await stream.close()
     }
