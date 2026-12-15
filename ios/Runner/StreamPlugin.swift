@@ -230,6 +230,7 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     await applyVideoSettings(to: stream, width: width, height: height, bitrateKbps: bitrateKbps)
     await mixer.addOutput(stream)
     _ = try await connection.connect(parts.connectUrl)
+    // MediaMTX: stream key 비움. HaishinKit에서 nil은 "중지"이므로 빈 문자열을 보냄.
     _ = try await stream.publish(parts.streamName)
   }
 
@@ -314,27 +315,23 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     try session.setActive(true)
   }
 
-  /// MediaMTX RTMP 경로 규칙
-  /// - Direct 한 칸: `rtmp://host:1935/vidiu` → connect `/`, publish `vidiu`
-  /// - Relay 여러 칸: `rtmp://host:1935/live/t/vidiu` → connect `…/live/t`, publish `vidiu`
+  /// MediaMTX RTMP 경로 규칙 (OBS와 동일)
+  /// - URL path 전체가 MediaMTX path. Stream key는 비움.
+  /// - Direct: `rtmp://host:1935/iphone` → connect 그 URL, publish `""`
+  /// - Relay: `rtmp://host:1935/live/t/vidiu?user&pass` → connect 그 URL(쿼리 유지), publish `""`
+  /// - 예전 nginx식(connect `/` + publish path)은 MediaMTX에서 path가 안 맞거나 거절됨.
   static func splitRtmpUrl(_ raw: String) -> (connectUrl: String, streamName: String) {
     guard var comps = URLComponents(string: raw) else {
-      return (raw, "vidiu")
+      return (raw, "")
     }
-    let path = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    let segments = path.split(separator: "/").map(String.init)
-    if segments.isEmpty {
+    let trimmed = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    if trimmed.isEmpty {
       comps.path = "/"
-      return (comps.string ?? raw, "vidiu")
+      return (comps.string ?? raw, "iphone")
     }
-    if segments.count == 1 {
-      comps.path = "/"
-      return (comps.string ?? raw, segments[0])
-    }
-    let streamName = segments.last ?? "vidiu"
-    let appPath = segments.dropLast().joined(separator: "/")
-    comps.path = "/\(appPath)"
-    return (comps.string ?? raw, streamName)
+    // path 세그먼트는 모두 connect URL에 남기고, publish 이름은 빈 문자열(OBS Stream key 비움).
+    comps.path = "/\(trimmed)"
+    return (comps.string ?? raw, "")
   }
 
   static func classify(_ msg: String) -> String {
