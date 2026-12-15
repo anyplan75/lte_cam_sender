@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:battery_plus/battery_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -47,6 +49,22 @@ class _LiveScreenState extends State<LiveScreen> {
     _streamer.events.listen(_onEvent);
     _tickBattery();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    // 화면 진입 즉시 미리보기 + 로컬망 권한 (GO LIVE 전에 카메라 보이게)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _startPreviewSafe();
+    });
+  }
+
+  Future<void> _startPreviewSafe() async {
+    try {
+      await _streamer.probeLocalNetwork();
+      await _streamer.startPreview();
+    } on StreamerException catch (e) {
+      if (!mounted) return;
+      setState(() => _failMessage = e.code.messageKo);
+    } catch (_) {
+      // 미리보기 실패해도 GO LIVE는 시도 가능
+    }
   }
 
   Future<void> _tickBattery() async {
@@ -66,6 +84,27 @@ class _LiveScreenState extends State<LiveScreen> {
       });
       _clock?.cancel();
       return;
+    }
+    if (e.kind == StreamerEventKind.state) {
+      final s = e.message ?? '';
+      if (s == 'reconnecting') {
+        setState(() {
+          _live = true;
+          _failMessage = e.detail ?? '재연결 중…';
+        });
+        return;
+      }
+      if (s == 'streaming') {
+        setState(() {
+          _live = true;
+          _failMessage = null;
+        });
+        return;
+      }
+      if (s == 'preview' || s == 'idle') {
+        // 네이티브가 송출만 멈춘 경우(자동 재연결 중이면 reconnecting이 옴)
+        return;
+      }
     }
     if (e.kind == StreamerEventKind.stats) {
       setState(() {
@@ -142,6 +181,8 @@ class _LiveScreenState extends State<LiveScreen> {
   @override
   void dispose() {
     _clock?.cancel();
+    // 미리보기·송출 모두 해제
+    unawaited(_streamer.stopPreview());
     _streamer.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -154,19 +195,8 @@ class _LiveScreenState extends State<LiveScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 미리보기 자리(네이티브 텍스처 연결 전 플레이스홀더)
-          Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0xFF1A1E28), Color(0xFF0B0D12)],
-              ),
-            ),
-            child: const Center(
-              child: Icon(Icons.videocam, color: Colors.white24, size: 72),
-            ),
-          ),
+          // iOS: HaishinKit MTHKView PlatformView · Android: 플레이스홀더(GO LIVE 시 네이티브 프리뷰)
+          const _CameraPreviewPane(),
           // 오버레이: LIVE 시간 · 비트레이트 · 오디오 · 배터리
           Positioned(
             left: 16,
@@ -194,6 +224,17 @@ class _LiveScreenState extends State<LiveScreen> {
                 Icon(Icons.battery_std, color: _batteryLevel < 20 ? Colors.orange : Colors.white70, size: 16),
                 Text(' $_batteryLevel%', style: const TextStyle(color: Colors.white70, fontSize: 12)),
               ],
+            ),
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            top: MediaQuery.of(context).padding.top + 44,
+            child: Text(
+              widget.payload.publishUrl,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white54, fontSize: 11, fontFamily: 'monospace'),
             ),
           ),
           Positioned(
@@ -266,6 +307,35 @@ class _LiveScreenState extends State<LiveScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// iOS 네이티브 카메라 미리보기. 그 외는 어두운 플레이스홀더.
+class _CameraPreviewPane extends StatelessWidget {
+  const _CameraPreviewPane();
+
+  @override
+  Widget build(BuildContext context) {
+    final useNative = !kIsWeb && Platform.isIOS;
+    if (!useNative) {
+      return Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF1A1E28), Color(0xFF0B0D12)],
+          ),
+        ),
+        child: const Center(
+          child: Icon(Icons.videocam, color: Colors.white24, size: 72),
+        ),
+      );
+    }
+    return const UiKitView(
+      viewType: 'com.anyplan.lte_cam_sender/preview',
+      layoutDirection: TextDirection.ltr,
+      creationParamsCodec: StandardMessageCodec(),
     );
   }
 }

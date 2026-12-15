@@ -1,0 +1,3 @@
+#!/bin/bash
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+exec /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild "$@"
