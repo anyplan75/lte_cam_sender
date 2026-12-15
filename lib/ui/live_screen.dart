@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../qr/connect_payload.dart';
 import '../services/native_streamer.dart';
+import '../services/relay_ticket_client.dart';
 import 'settings_sheet.dart';
 
 class LiveScreen extends StatefulWidget {
@@ -30,6 +31,7 @@ class _LiveScreenState extends State<LiveScreen> {
   double _bitrateMbps = 0;
   double _audioDb = -60;
   String? _failMessage;
+  late ConnectPayload _payload;
   LiveSettings _settings = LiveSettings.fromPayload(ConnectPayload(
     v: 1,
     app: 'lte-cam-sender',
@@ -44,7 +46,8 @@ class _LiveScreenState extends State<LiveScreen> {
   @override
   void initState() {
     super.initState();
-    _settings = LiveSettings.fromPayload(widget.payload);
+    _payload = widget.payload;
+    _settings = LiveSettings.fromPayload(_payload);
     _streamer.listen();
     _streamer.events.listen(_onEvent);
     _tickBattery();
@@ -106,9 +109,35 @@ class _LiveScreenState extends State<LiveScreen> {
     }
     setState(() => _failMessage = null);
     try {
+      // Relay 티켓: GO LIVE 직전에만 자격 증명 교환 (QR에 장기 토큰 없음)
+      if (_payload.needsTicketRedeem) {
+        final redeemed = await RelayTicketClient.redeem(_payload);
+        if (redeemed == null) {
+          setState(() {
+            _failMessage =
+                '릴레이 티켓 교환 실패. 브리지와 같은 Wi‑Fi인지, 티켓이 만료되지 않았는지 확인하세요.';
+          });
+          return;
+        }
+        _payload = _payload.withRedeemed(
+          srtUrl: redeemed.srtUrl,
+          rtmpUrl: redeemed.rtmpUrl,
+          streamid: redeemed.streamid,
+          path: redeemed.path,
+        );
+      } else if (!_payload.isDirect &&
+          (_payload.srtUrl == null || _payload.srtUrl!.isEmpty) &&
+          (_payload.rtmpUrl == null || _payload.rtmpUrl!.isEmpty) &&
+          (_payload.streamid == null || !_payload.streamid!.contains(':'))) {
+        setState(() {
+          _failMessage =
+              '릴레이 송출 URL이 없습니다. 브리지에서 티켓 QR을 다시 만든 뒤 스캔하세요.';
+        });
+        return;
+      }
       await _streamer.start(
-        url: widget.payload.publishUrl,
-        protocol: widget.payload.protocol,
+        url: _payload.publishUrl,
+        protocol: _payload.protocol,
         width: _settings.width,
         height: _settings.height,
         fps: _settings.fps,
@@ -132,7 +161,7 @@ class _LiveScreenState extends State<LiveScreen> {
       if (msg.contains('not_implemented') || msg.contains('MissingPlugin')) {
         setState(() {
           _failMessage =
-              '네이티브 송출 모듈 연동 전입니다 (RootEncoder/HaishinKit).\n대상: ${widget.payload.publishUrl}';
+              '네이티브 송출 모듈 연동 전입니다 (RootEncoder/HaishinKit).\n대상: ${_payload.publishUrl}';
         });
       } else {
         setState(() => _failMessage = NativeStreamer.classifyPublic(msg).messageKo);
@@ -142,7 +171,7 @@ class _LiveScreenState extends State<LiveScreen> {
       if (s.contains('MissingPluginException')) {
         setState(() {
           _failMessage =
-              '네이티브 송출 모듈 연동 전입니다.\n대상: ${widget.payload.publishUrl}';
+              '네이티브 송출 모듈 연동 전입니다.\n대상: ${_payload.publishUrl}';
         });
       } else {
         setState(() => _failMessage = s);
@@ -210,7 +239,7 @@ class _LiveScreenState extends State<LiveScreen> {
             right: 16,
             top: MediaQuery.of(context).padding.top + 44,
             child: Text(
-              widget.payload.publishUrl,
+              _payload.publishUrl,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Colors.white54, fontSize: 11, fontFamily: 'monospace'),
