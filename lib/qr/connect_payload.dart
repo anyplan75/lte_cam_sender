@@ -53,6 +53,84 @@ class ConnectPayload {
   bool get isDirect => mode == 'direct';
   bool get isSrt => protocol == 'srt';
 
+  /// Bridge가 토큰 없이 만든 자리표시자 Relay (연결 불가)
+  static bool hasPlaceholderRelayAuth(ConnectPayload p) {
+    if (p.isDirect) return false;
+    final blob =
+        '${p.path ?? ''}|${p.streamid ?? ''}|${p.rtmpUrl ?? ''}|${p.srtUrl ?? ''}|${p.publishUrl}';
+    if (RegExp(r'(^|[/:?=|_])TENANT([/:?=|_]|$)').hasMatch(blob) ||
+        RegExp(r'(^|[/:?=|_])TOKEN([/:?=|_]|$)').hasMatch(blob) ||
+        blob.contains('/TENANT/') ||
+        blob.contains(':TENANT:') ||
+        blob.contains('pass=TOKEN') ||
+        blob.contains('user=TENANT')) {
+      return true;
+    }
+    final url = p.rtmpUrl ?? p.publishUrl;
+    final u = Uri.tryParse(url);
+    if (u != null) {
+      final user = u.queryParameters['user'] ?? '';
+      final pass = u.queryParameters['pass'] ?? '';
+      final relayPath = (p.path ?? '').startsWith('live/') || url.contains('/live/');
+      if (relayPath && (user.isEmpty || pass.isEmpty || user == 'TENANT' || pass == 'TOKEN')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Relay 실패 시 hosts.lan 으로 Direct 재시도
+  ConnectPayload? directFallbackFromHosts() {
+    if (isDirect) return null;
+    final lan = hostLan?.trim();
+    if (lan == null || lan.isEmpty) return null;
+    final segments =
+        (path ?? '').split('/').where((s) => s.isNotEmpty).toList();
+    final shortPath = segments.isNotEmpty ? segments.last : 'iphone';
+    if (isSrt) {
+      final sid = 'publish:$shortPath';
+      return ConnectPayload(
+        v: v,
+        app: app,
+        mode: 'direct',
+        protocol: 'srt',
+        host: lan,
+        port: 8890,
+        streamid: sid,
+        path: shortPath,
+        srtUrl: 'srt://$lan:8890?streamid=$sid&latency=$latencyMs&mode=caller',
+        latencyMs: latencyMs,
+        recommendedBitrateKbps: recommendedBitrateKbps,
+        note: 'Relay 실패 → Direct LAN 재시도',
+        hostLan: hostLan,
+        hostTailscale: hostTailscale,
+        deviceType: deviceType,
+        deviceLabel: deviceLabel,
+        ndiName: ndiName,
+        connectionId: connectionId,
+      );
+    }
+    return ConnectPayload(
+      v: v,
+      app: app,
+      mode: 'direct',
+      protocol: 'rtmp',
+      host: lan,
+      port: 1935,
+      path: shortPath,
+      rtmpUrl: 'rtmp://$lan:1935/$shortPath',
+      latencyMs: latencyMs,
+      recommendedBitrateKbps: recommendedBitrateKbps,
+      note: 'Relay 실패 → Direct LAN 재시도',
+      hostLan: hostLan,
+      hostTailscale: hostTailscale,
+      deviceType: deviceType,
+      deviceLabel: deviceLabel,
+      ndiName: ndiName,
+      connectionId: connectionId,
+    );
+  }
+
   String get displayDeviceLabel {
     if (deviceLabel != null && deviceLabel!.trim().isNotEmpty) {
       return deviceLabel!.trim();

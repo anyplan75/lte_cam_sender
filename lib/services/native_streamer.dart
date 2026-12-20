@@ -150,13 +150,13 @@ extension StreamFailCodeKo on StreamFailCode {
       case StreamFailCode.hostUnreachable:
         return '호스트에 닿지 않습니다. 아이폰과 브리지가 같은 Wi‑Fi인지 확인하세요. QR이 172.31.x(Hyper-V)면 브리지 LAN을 192.168.x로 바꾸세요. Tailscale 100.x는 폰에도 Tailscale이 있을 때만. 셀룰러만으로는 Direct 불가. 로컬 네트워크 권한 허용.';
       case StreamFailCode.portBlocked:
-        return '연결이 거절되었습니다. Mac/PC에서 MediaMTX(Direct)가 떠 있는지, 방화벽 TCP 1935·UDP 8890 허용을 확인하세요.';
+        return '연결이 거절되었습니다. 브리지 Direct →「전체 시작」후 QR을 다시 스캔하세요. MediaMTX TCP 1935·UDP 8890·방화벽도 확인.';
       case StreamFailCode.streamTimeout:
-        return '스트림 응답이 없습니다. Direct 실행·SRT 8890/RTMP 1935·QR 호스트=브리지 실제 LAN(192.168.x)·로컬 네트워크 권한을 확인하세요.';
+        return '스트림 응답이 없습니다. 브리지 Direct·같은 Wi‑Fi·QR LAN IP(192.168.x)·로컬 네트워크 권한 확인 후 QR을 다시 스캔하세요.';
       case StreamFailCode.authFailed:
-        return '인증에 실패했습니다. Relay 토큰·테넌트를 확인하세요. (Direct는 인증 없음)';
+        return '인증에 실패했습니다. Relay 토큰·테넌트를 확인하거나, 브리지를 Direct로 바꾼 뒤 QR을 다시 스캔하세요.';
       case StreamFailCode.unknown:
-        return '연결에 실패했습니다. 브리지 Direct·같은 Wi‑Fi·QR IP·로컬 네트워크 권한을 확인하세요.';
+        return '연결에 실패했습니다. 브리지 Direct·같은 Wi‑Fi·최신 QR 재스캔·로컬 네트워크 권한을 확인하세요.';
     }
   }
 }

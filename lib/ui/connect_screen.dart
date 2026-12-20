@@ -73,15 +73,40 @@ class _ConnectScreenState extends State<ConnectScreen> {
       if (raw == null) continue;
       final p = ConnectPayload.tryParse(raw);
       if (p == null) {
-        setState(() => _error = '브리지 QR이 아닙니다. LTE-NDI-Bridge 화면의 QR을 스캔하세요.');
+        final looksRelayPlaceholder = raw.contains('TENANT') || raw.contains('TOKEN');
+        setState(() {
+          _error = looksRelayPlaceholder
+              ? 'Relay 토큰이 비어 있는 QR입니다. 브리지에서 Direct를 고른 뒤 QR을 다시 스캔하세요.'
+              : '브리지 QR이 아닙니다. LTE-NDI-Bridge 화면의 QR을 스캔하세요.';
+        });
         continue;
       }
-      _savePayload(p);
+      if (ConnectPayload.hasPlaceholderRelayAuth(p)) {
+        setState(() {
+          _error =
+              'Relay 자리표시자(TENANT/TOKEN) QR입니다. 브리지 Direct QR을 스캔하세요.';
+        });
+        continue;
+      }
+      // 스캔한 mode/host를 즉시 저장하고 Live로 진입
+      _savePayload(p, goLive: true);
       break;
     }
   }
 
-  Future<void> _savePayload(ConnectPayload p, {String? name}) async {
+  Future<void> _savePayload(
+    ConnectPayload p, {
+    String? name,
+    bool goLive = false,
+  }) async {
+    if (ConnectPayload.hasPlaceholderRelayAuth(p)) {
+      if (!mounted) return;
+      setState(() {
+        _error =
+            'Relay 자리표시자(TENANT/TOKEN)는 연결할 수 없습니다. 브리지 Direct QR을 스캔하세요.';
+      });
+      return;
+    }
     // QR 저장 직후 다시 프로브 — 첫 연결 맥락에서 권한 다이얼로그
     await _streamer.probeLocalNetwork();
     final d = await _store.upsertFromPayload(p, name: name);
@@ -92,6 +117,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _selectedId = d.id;
     });
     await _reload();
+    if (goLive && mounted) {
+      await _goLive(d);
+    }
   }
 
   SavedDevice? get _selected {

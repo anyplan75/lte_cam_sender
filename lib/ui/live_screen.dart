@@ -26,10 +26,12 @@ class _LiveScreenState extends State<LiveScreen> {
   bool _live = false;
   bool _locked = false;
   bool _muted = false;
+  bool _triedDirectFallback = false;
   int _batteryLevel = 100;
   double _bitrateMbps = 0;
   double _audioDb = -60;
   String? _failMessage;
+  late ConnectPayload _active;
   LiveSettings _settings = LiveSettings.fromPayload(ConnectPayload(
     v: 1,
     app: 'lte-cam-sender',
@@ -44,14 +46,18 @@ class _LiveScreenState extends State<LiveScreen> {
   @override
   void initState() {
     super.initState();
-    _settings = LiveSettings.fromPayload(widget.payload);
+    _active = widget.payload;
+    _settings = LiveSettings.fromPayload(_active);
     _streamer.listen();
     _streamer.events.listen(_onEvent);
     _tickBattery();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    // 화면 진입 즉시 미리보기 + 로컬망 권한 (GO LIVE 전에 카메라 보이게)
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _startPreviewSafe();
+    // 화면 진입 즉시 미리보기 → 곧이어 자동 GO LIVE (QR 스캔만으로 연결)
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _startPreviewSafe();
+      if (mounted && !_live) {
+        await _toggleLive();
+      }
     });
   }
 
@@ -128,8 +134,8 @@ class _LiveScreenState extends State<LiveScreen> {
     setState(() => _failMessage = null);
     try {
       await _streamer.start(
-        url: widget.payload.publishUrl,
-        protocol: widget.payload.protocol,
+        url: _active.publishUrl,
+        protocol: _active.protocol,
         width: _settings.width,
         height: _settings.height,
         fps: _settings.fps,
@@ -147,27 +153,70 @@ class _LiveScreenState extends State<LiveScreen> {
         setState(() => _liveFor += const Duration(seconds: 1));
       });
     } on StreamerException catch (e) {
+      if (await _tryDirectFallback()) return;
       setState(() => _failMessage = e.code.messageKo);
     } on PlatformException catch (e) {
+      if (await _tryDirectFallback()) return;
       final msg = '${e.code} ${e.message ?? ''}';
       if (msg.contains('not_implemented') || msg.contains('MissingPlugin')) {
         setState(() {
           _failMessage =
-              '네이티브 송출 모듈 연동 전입니다 (RootEncoder/HaishinKit).\n대상: ${widget.payload.publishUrl}';
+              '네이티브 송출 모듈 연동 전입니다 (RootEncoder/HaishinKit).\n대상: ${_active.publishUrl}';
         });
       } else {
         setState(() => _failMessage = NativeStreamer.classifyPublic(msg).messageKo);
       }
     } catch (e) {
+      if (await _tryDirectFallback()) return;
       final s = e.toString();
       if (s.contains('MissingPluginException')) {
         setState(() {
           _failMessage =
-              '네이티브 송출 모듈 연동 전입니다.\n대상: ${widget.payload.publishUrl}';
+              '네이티브 송출 모듈 연동 전입니다.\n대상: ${_active.publishUrl}';
         });
       } else {
         setState(() => _failMessage = s);
       }
+    }
+  }
+
+  /// Relay 실패 시 Bridge가 Direct(LAN)면 hosts.lan으로 한 번 자동 재연결
+  Future<bool> _tryDirectFallback() async {
+    if (_triedDirectFallback) return false;
+    final fb = _active.directFallbackFromHosts();
+    if (fb == null) return false;
+    _triedDirectFallback = true;
+    if (!mounted) return false;
+    setState(() {
+      _active = fb;
+      _failMessage = 'Relay 실패 → Direct LAN(${fb.host})으로 재시도…';
+    });
+    try {
+      await _streamer.start(
+        url: fb.publishUrl,
+        protocol: fb.protocol,
+        width: _settings.width,
+        height: _settings.height,
+        fps: _settings.fps,
+        bitrateKbps: _settings.bitrateKbps,
+        codec: _settings.codec,
+        muted: _muted,
+      );
+      if (!mounted) return true;
+      setState(() {
+        _live = true;
+        _locked = true;
+        _liveFor = Duration.zero;
+        _failMessage = null;
+      });
+      _clock?.cancel();
+      _clock = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() => _liveFor += const Duration(seconds: 1));
+      });
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -231,7 +280,7 @@ class _LiveScreenState extends State<LiveScreen> {
             right: 16,
             top: MediaQuery.of(context).padding.top + 44,
             child: Text(
-              widget.payload.publishUrl,
+              _active.publishUrl,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Colors.white54, fontSize: 11, fontFamily: 'monospace'),

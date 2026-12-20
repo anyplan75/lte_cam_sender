@@ -113,4 +113,32 @@ void main() {
     expect(p.effectiveHost, '172.30.1.45');
     expect(p.publishUrl, 'rtmp://172.30.1.45:1935/iphone');
   });
+
+  test('자리표시자 Relay TENANT/TOKEN 거부', () {
+    const raw = '''
+{"v":1,"app":"lte-cam-sender","mode":"relay","protocol":"rtmp",
+ "host":"129.225.203.47","port":1935,"path":"live/TENANT/iphone",
+ "rtmpUrl":"rtmp://129.225.203.47:1935/live/TENANT/iphone?user=TENANT&pass=TOKEN",
+ "latencyMs":500,"recommendedBitrateKbps":1800}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(ConnectPayload.hasPlaceholderRelayAuth(p), isTrue);
+  });
+
+  test('Relay 실패 시 hosts.lan Direct 폴백', () {
+    const raw = '''
+{"v":1,"app":"lte-cam-sender","mode":"relay","protocol":"rtmp",
+ "host":"129.225.203.47","port":1935,"path":"live/demo/iphone",
+ "rtmpUrl":"rtmp://129.225.203.47:1935/live/demo/iphone?user=demo&pass=secret",
+ "latencyMs":500,"recommendedBitrateKbps":1800,
+ "hosts":{"lan":"192.168.10.59","tailscale":"100.64.193.121"}}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(ConnectPayload.hasPlaceholderRelayAuth(p), isFalse);
+    final fb = p.directFallbackFromHosts()!;
+    expect(fb.mode, 'direct');
+    expect(fb.host, '192.168.10.59');
+    expect(fb.path, 'iphone');
+    expect(fb.publishUrl, 'rtmp://192.168.10.59:1935/iphone');
+  });
 }
