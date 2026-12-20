@@ -28,6 +28,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   bool _scanning = false;
   bool _editMode = false;
   bool _loading = true;
+  bool _handlingQr = false;
 
   @override
   void initState() {
@@ -40,6 +41,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     await Permission.microphone.request();
     // 첫 화면에서 로컬 네트워크 권한 다이얼로그 유도 (Bonjour+UDP 프로브)
     await _streamer.probeLocalNetwork();
+    await _store.purgePlaceholderRelays();
     await _reload();
     if (mounted) setState(() => _loading = false);
   }
@@ -67,7 +69,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   void _onDetect(BarcodeCapture capture) {
-    if (!_scanning) return;
+    if (!_scanning || _handlingQr) return;
     for (final b in capture.barcodes) {
       final raw = b.rawValue;
       if (raw == null) continue;
@@ -89,6 +91,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         continue;
       }
       // 스캔한 mode/host를 즉시 저장하고 Live로 진입
+      _handlingQr = true;
       _savePayload(p, goLive: true);
       break;
     }
@@ -100,6 +103,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     bool goLive = false,
   }) async {
     if (ConnectPayload.hasPlaceholderRelayAuth(p)) {
+      _handlingQr = false;
       if (!mounted) return;
       setState(() {
         _error =
@@ -109,6 +113,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
     // QR 저장 직후 다시 프로브 — 첫 연결 맥락에서 권한 다이얼로그
     await _streamer.probeLocalNetwork();
+    await _store.purgePlaceholderRelays();
     final d = await _store.upsertFromPayload(p, name: name);
     if (!mounted) return;
     setState(() {
@@ -116,10 +121,16 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _scanning = false;
       _selectedId = d.id;
     });
+    // 스캐너가 카메라를 붙잡은 채 Live로 가면 미리보기/송출이 실패할 수 있음
+    try {
+      await _controller.stop();
+    } catch (_) {}
+    await Future<void>.delayed(const Duration(milliseconds: 350));
     await _reload();
     if (goLive && mounted) {
       await _goLive(d);
     }
+    _handlingQr = false;
   }
 
   SavedDevice? get _selected {

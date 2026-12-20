@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show Platform, Socket;
 
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -52,11 +52,11 @@ class _LiveScreenState extends State<LiveScreen> {
     _streamer.events.listen(_onEvent);
     _tickBattery();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    // 화면 진입 즉시 미리보기 → 곧이어 자동 GO LIVE (QR 스캔만으로 연결)
+    // 화면 진입 즉시 미리보기 → 로컬망 권한 여유 뒤 자동 GO LIVE(재시도)
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _startPreviewSafe();
       if (mounted && !_live) {
-        await _toggleLive();
+        await _autoStartWithRetries();
       }
     });
   }
@@ -70,6 +70,48 @@ class _LiveScreenState extends State<LiveScreen> {
       setState(() => _failMessage = e.code.messageKo);
     } catch (_) {
       // 미리보기 실패해도 GO LIVE는 시도 가능
+    }
+  }
+
+  /// 로컬 네트워크 허용 다이얼로그·Wi‑Fi 전환을 기다리며 여러 번 연결 시도
+  Future<void> _autoStartWithRetries() async {
+    for (var i = 0; i < 8 && mounted && !_live; i++) {
+      await _streamer.probeLocalNetwork();
+      final host = _active.effectiveHost;
+      final port = _active.port;
+      if (i > 0) {
+        if (!mounted) return;
+        setState(() {
+          _failMessage =
+              '브리지 연결 재시도 ${i + 1}/8 · $host:$port\n로컬 네트워크 허용·같은 Wi‑Fi·Direct QR 확인';
+        });
+        await Future<void>.delayed(Duration(milliseconds: 1200 + i * 400));
+      } else {
+        // 첫 시도 전 짧게 대기(스캐너 해제·권한 다이얼로그)
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+      }
+      if (!mounted || _live) return;
+      final reachable = await _tcpReachable(host, port);
+      if (!reachable && i < 7) {
+        if (!mounted) return;
+        setState(() {
+          _failMessage =
+              '호스트에 닿지 않음 · $host:$port\n아이폰 설정→앱→로컬 네트워크 허용 · 브리지 Direct·같은 Wi‑Fi';
+        });
+        continue;
+      }
+      await _startLiveOnce();
+      if (_live) return;
+    }
+  }
+
+  Future<bool> _tcpReachable(String host, int port) async {
+    try {
+      final s = await Socket.connect(host, port, timeout: const Duration(seconds: 2));
+      s.destroy();
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -131,6 +173,11 @@ class _LiveScreenState extends State<LiveScreen> {
       });
       return;
     }
+    await _startLiveOnce();
+  }
+
+  Future<void> _startLiveOnce() async {
+    if (_live) return;
     setState(() => _failMessage = null);
     try {
       await _streamer.start(
@@ -143,31 +190,42 @@ class _LiveScreenState extends State<LiveScreen> {
         codec: _settings.codec,
         muted: _muted,
       );
+      if (!mounted) return;
       setState(() {
         _live = true;
         _locked = true;
         _liveFor = Duration.zero;
+        _failMessage = null;
       });
+      _clock?.cancel();
       _clock = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted) return;
         setState(() => _liveFor += const Duration(seconds: 1));
       });
     } on StreamerException catch (e) {
       if (await _tryDirectFallback()) return;
-      setState(() => _failMessage = e.code.messageKo);
+      if (!mounted) return;
+      setState(() {
+        _failMessage = '${e.code.messageKo}\n대상: ${_active.publishUrl}';
+      });
     } on PlatformException catch (e) {
       if (await _tryDirectFallback()) return;
       final msg = '${e.code} ${e.message ?? ''}';
+      if (!mounted) return;
       if (msg.contains('not_implemented') || msg.contains('MissingPlugin')) {
         setState(() {
           _failMessage =
               '네이티브 송출 모듈 연동 전입니다 (RootEncoder/HaishinKit).\n대상: ${_active.publishUrl}';
         });
       } else {
-        setState(() => _failMessage = NativeStreamer.classifyPublic(msg).messageKo);
+        setState(() {
+          _failMessage =
+              '${NativeStreamer.classifyPublic(msg).messageKo}\n대상: ${_active.publishUrl}';
+        });
       }
     } catch (e) {
       if (await _tryDirectFallback()) return;
+      if (!mounted) return;
       final s = e.toString();
       if (s.contains('MissingPluginException')) {
         setState(() {
@@ -175,7 +233,7 @@ class _LiveScreenState extends State<LiveScreen> {
               '네이티브 송출 모듈 연동 전입니다.\n대상: ${_active.publishUrl}';
         });
       } else {
-        setState(() => _failMessage = s);
+        setState(() => _failMessage = '$s\n대상: ${_active.publishUrl}');
       }
     }
   }

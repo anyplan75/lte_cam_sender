@@ -22,12 +22,46 @@ class ProfileStore {
       for (final item in list) {
         if (item is! Map) continue;
         final d = SavedDevice.tryParse(Map<String, dynamic>.from(item));
-        if (d != null) out.add(d);
+        if (d == null) continue;
+        // TENANT/TOKEN 자리표시자 Relay는 목록에 두지 않음
+        if (ConnectPayload.hasPlaceholderRelayAuth(d.payload)) continue;
+        out.add(d);
       }
       out.sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
       return out;
     } catch (_) {
       return [];
+    }
+  }
+
+  /// 저장소에서 자리표시자 Relay 기기를 지웁니다.
+  Future<void> purgePlaceholderRelays() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_keyDevices);
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      final kept = <SavedDevice>[];
+      for (final item in list) {
+        if (item is! Map) continue;
+        final d = SavedDevice.tryParse(Map<String, dynamic>.from(item));
+        if (d == null) continue;
+        if (ConnectPayload.hasPlaceholderRelayAuth(d.payload)) continue;
+        kept.add(d);
+      }
+      await _writeAll(prefs, kept);
+      final selected = prefs.getString(_keySelectedId);
+      if (selected != null && !kept.any((d) => d.id == selected)) {
+        if (kept.isEmpty) {
+          await prefs.remove(_keySelectedId);
+          await prefs.remove(_keyLast);
+        } else {
+          await prefs.setString(_keySelectedId, kept.first.id);
+          await prefs.setString(_keyLast, kept.first.payload.encode());
+        }
+      }
+    } catch (_) {
+      /* ignore */
     }
   }
 
