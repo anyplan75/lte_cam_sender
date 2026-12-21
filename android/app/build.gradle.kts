@@ -7,7 +7,8 @@ plugins {
 android {
     namespace = "com.anyplan.lte_cam_sender"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // 맥미니에 이미 설치된 NDK 사용 (Flutter 기본 28.2 다운로드·디스크 절약)
+    ndkVersion = "26.1.10909125"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -46,4 +47,9 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // RootEncoder: SRT + RTMP Camera2 송출
+    implementation("com.github.pedroSG94.RootEncoder:library:2.8.2")
 }

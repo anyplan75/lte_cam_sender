@@ -45,4 +45,110 @@ void main() {
     expect(p!.mode, 'relay');
     expect(p.publishUrl, startsWith('rtmp://'));
   });
+
+  test('YoloBox Pro 기기 필드 파싱', () {
+    const raw = '''
+{
+  "v": 1,
+  "app": "lte-cam-sender",
+  "mode": "direct",
+  "protocol": "rtmp",
+  "host": "192.168.10.20",
+  "port": 1935,
+  "path": "yolobox",
+  "rtmpUrl": "rtmp://192.168.10.20:1935/yolobox",
+  "latencyMs": 500,
+  "recommendedBitrateKbps": 4500,
+  "deviceType": "yolobox-pro",
+  "deviceLabel": "YoloBox Pro",
+  "ndiName": "YOLOBOX-IN"
+}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(p.deviceType, 'yolobox-pro');
+    expect(p.displayDeviceLabel, 'YoloBox Pro');
+    expect(p.ndiName, 'YOLOBOX-IN');
+    expect(p.publishUrl, contains('yolobox'));
+  });
+
+  test('Hyper-V host falls back to hosts.lan', () {
+    const raw = '''
+{
+  "v": 1,
+  "app": "lte-cam-sender",
+  "mode": "direct",
+  "protocol": "srt",
+  "host": "172.31.213.70",
+  "port": 8890,
+  "streamid": "publish:liveu",
+  "srtUrl": "srt://172.31.213.70:8890?streamid=publish:liveu&latency=500",
+  "latencyMs": 500,
+  "recommendedBitrateKbps": 4000,
+  "hosts": {"lan": "192.168.10.200", "tailscale": "100.113.203.66"}
+}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(p.effectiveHost, '192.168.10.200');
+    expect(p.publishUrl, contains('192.168.10.200'));
+    expect(p.publishUrl, contains('mode=caller'));
+  });
+
+  test('MacBook Wi-Fi 172.30 은 Tailscale로 바꾸지 않음', () {
+    const raw = '''
+{
+  "v": 1,
+  "app": "lte-cam-sender",
+  "mode": "direct",
+  "protocol": "rtmp",
+  "host": "172.30.1.45",
+  "port": 1935,
+  "path": "iphone",
+  "rtmpUrl": "rtmp://172.30.1.45:1935/iphone",
+  "latencyMs": 500,
+  "recommendedBitrateKbps": 1800,
+  "hosts": {"lan": "172.30.1.45", "tailscale": "100.89.5.109"}
+}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(p.effectiveHost, '172.30.1.45');
+    expect(p.publishUrl, 'rtmp://172.30.1.45:1935/iphone');
+  });
+
+  test('자리표시자 Relay TENANT/TOKEN 거부', () {
+    const raw = '''
+{"v":1,"app":"lte-cam-sender","mode":"relay","protocol":"rtmp",
+ "host":"129.225.203.47","port":1935,"path":"live/TENANT/iphone",
+ "rtmpUrl":"rtmp://129.225.203.47:1935/live/TENANT/iphone?user=TENANT&pass=TOKEN",
+ "latencyMs":500,"recommendedBitrateKbps":1800}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(ConnectPayload.hasPlaceholderRelayAuth(p), isTrue);
+  });
+
+  test('외부 전용 — Direct/LAN 폴백 없음', () {
+    const raw = '''
+{"v":1,"app":"lte-cam-sender","mode":"relay","protocol":"rtmp",
+ "host":"129.225.203.47","port":1935,"path":"live/demo/iphone",
+ "rtmpUrl":"rtmp://129.225.203.47:1935/live/demo/iphone?user=demo&pass=secret",
+ "latencyMs":500,"recommendedBitrateKbps":1800,
+ "hosts":{"lan":"192.168.10.59","tailscale":"100.64.193.121"}}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(ConnectPayload.hasPlaceholderRelayAuth(p), isFalse);
+    expect(p.directFallbackFromHosts(), isNull);
+    expect(ConnectPayload.isUnsupportedLanTarget(p), isFalse);
+  });
+
+  test('Direct·사설 IP는 외부 전용 정책에서 거부', () {
+    const directRaw = '''
+{"v":1,"app":"lte-cam-sender","mode":"direct","protocol":"rtmp",
+ "host":"192.168.10.59","port":1935,"path":"iphone",
+ "rtmpUrl":"rtmp://192.168.10.59:1935/iphone",
+ "latencyMs":500,"recommendedBitrateKbps":1800}
+''';
+    final d = ConnectPayload.tryParse(directRaw)!;
+    expect(ConnectPayload.isUnsupportedLanTarget(d), isTrue);
+    expect(ConnectPayload.isPrivateOrLocalHost('172.30.1.45'), isTrue);
+    expect(ConnectPayload.isPrivateOrLocalHost('129.225.203.47'), isFalse);
+  });
 }

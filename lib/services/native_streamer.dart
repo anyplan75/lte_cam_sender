@@ -27,6 +27,40 @@ class NativeStreamer {
     });
   }
 
+  /// GO LIVE 전 카메라 미리보기 + 로컬 네트워크 권한 유도
+  Future<void> startPreview() async {
+    try {
+      await _method.invokeMethod('startPreview');
+    } on PlatformException catch (e) {
+      throw StreamerException(
+        code: _classifyError('${e.code} ${e.message ?? ''}'),
+        message: e.message ?? e.code,
+      );
+    } on MissingPluginException {
+      // 구 빌드·미구현 플랫폼은 무시
+    }
+  }
+
+  Future<void> stopPreview() async {
+    try {
+      await _method.invokeMethod('stopPreview');
+    } on PlatformException {
+      // ignore
+    } on MissingPluginException {
+      // ignore
+    }
+  }
+
+  Future<void> probeLocalNetwork() async {
+    try {
+      await _method.invokeMethod('probeLocalNetwork');
+    } on PlatformException {
+      // ignore
+    } on MissingPluginException {
+      // ignore
+    }
+  }
+
   Future<void> start({
     required String url,
     required String protocol,
@@ -50,7 +84,7 @@ class NativeStreamer {
       });
     } on PlatformException catch (e) {
       throw StreamerException(
-        code: _classifyError(e.message ?? e.code),
+        code: _classifyError('${e.code} ${e.message ?? ''}'),
         message: e.message ?? e.code,
       );
     }
@@ -81,6 +115,11 @@ class NativeStreamer {
 
   static StreamFailCode _classifyError(String msg) {
     final m = msg.toLowerCase();
+    // 네이티브가 이미 코드 문자열을 넘긴 경우 우선
+    if (m.contains('host_unreachable')) return StreamFailCode.hostUnreachable;
+    if (m.contains('port_blocked')) return StreamFailCode.portBlocked;
+    if (m.contains('stream_timeout')) return StreamFailCode.streamTimeout;
+    if (m.contains('auth_failed')) return StreamFailCode.authFailed;
     if (m.contains('unreachable') || m.contains('no route') || m.contains('enotfound')) {
       return StreamFailCode.hostUnreachable;
     }
@@ -109,15 +148,15 @@ extension StreamFailCodeKo on StreamFailCode {
   String get messageKo {
     switch (this) {
       case StreamFailCode.hostUnreachable:
-        return '호스트에 닿지 않습니다. 같은 망·Tailscale·주소를 확인하세요.';
+        return '호스트에 닿지 않습니다. 외부 LTE/5G에서 Relay 공개 IP로 붙는지 확인하세요. 내부망(LAN) QR은 지원하지 않습니다. 같은 망이면 NDI를 쓰세요.';
       case StreamFailCode.portBlocked:
-        return '포트가 막혀 있습니다. 방화벽·포트포워딩을 확인하세요.';
+        return '연결이 거절되었습니다. 브리지 Relay「전체 시작」·테넌트/토큰·방화벽(공개 포트)을 확인한 뒤 QR을 다시 스캔하세요.';
       case StreamFailCode.streamTimeout:
-        return '스트림 응답이 없습니다. 브리지 시작·경로를 확인하세요.';
+        return '스트림 응답이 없습니다. 외부 Relay 호스트·테넌트 토큰·최신 QR을 확인하세요. 내부망 LAN은 지원하지 않습니다.';
       case StreamFailCode.authFailed:
-        return '인증에 실패했습니다. 구독 토큰·테넌트를 확인하세요.';
+        return '인증에 실패했습니다. Bridge 서버 설정의 Relay 테넌트·토큰을 확인한 뒤 QR을 다시 스캔하세요.';
       case StreamFailCode.unknown:
-        return '연결에 실패했습니다.';
+        return '연결에 실패했습니다. 외부 Relay QR 재스캔·테넌트/토큰·셀룰러 연결을 확인하세요.';
     }
   }
 }
@@ -136,6 +175,7 @@ enum StreamerEventKind { stats, state, error }
 class StreamerEvent {
   final StreamerEventKind kind;
   final String? message;
+  final String? detail;
   final StreamFailCode? code;
   final double? bitrateMbps;
   final double? audioDb;
@@ -145,6 +185,7 @@ class StreamerEvent {
   StreamerEvent({
     required this.kind,
     this.message,
+    this.detail,
     this.code,
     this.bitrateMbps,
     this.audioDb,
@@ -158,11 +199,15 @@ class StreamerEvent {
       return StreamerEvent(
         kind: StreamerEventKind.error,
         message: m['message'] as String?,
-        code: NativeStreamer._classifyError('${m['message']}'),
+        code: NativeStreamer._classifyError('${m['code'] ?? ''} ${m['message'] ?? ''}'),
       );
     }
     if (t == 'state') {
-      return StreamerEvent(kind: StreamerEventKind.state, message: m['state'] as String?);
+      return StreamerEvent(
+        kind: StreamerEventKind.state,
+        message: m['state'] as String?,
+        detail: m['message'] as String?,
+      );
     }
     return StreamerEvent(
       kind: StreamerEventKind.stats,

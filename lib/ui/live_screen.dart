@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io' show Platform, Socket;
 
 import 'package:battery_plus/battery_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -28,6 +30,7 @@ class _LiveScreenState extends State<LiveScreen> {
   double _bitrateMbps = 0;
   double _audioDb = -60;
   String? _failMessage;
+  late ConnectPayload _active;
   LiveSettings _settings = LiveSettings.fromPayload(ConnectPayload(
     v: 1,
     app: 'lte-cam-sender',
@@ -42,11 +45,74 @@ class _LiveScreenState extends State<LiveScreen> {
   @override
   void initState() {
     super.initState();
-    _settings = LiveSettings.fromPayload(widget.payload);
+    _active = widget.payload;
+    _settings = LiveSettings.fromPayload(_active);
     _streamer.listen();
     _streamer.events.listen(_onEvent);
     _tickBattery();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    // 화면 진입 즉시 미리보기 → 로컬망 권한 여유 뒤 자동 GO LIVE(재시도)
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _startPreviewSafe();
+      if (mounted && !_live) {
+        await _autoStartWithRetries();
+      }
+    });
+  }
+
+  Future<void> _startPreviewSafe() async {
+    try {
+      await _streamer.probeLocalNetwork();
+      await _streamer.startPreview();
+    } on StreamerException catch (e) {
+      if (!mounted) return;
+      setState(() => _failMessage = e.code.messageKo);
+    } catch (_) {
+      // 미리보기 실패해도 GO LIVE는 시도 가능
+    }
+  }
+
+  /// 로컬 네트워크 허용 다이얼로그·Wi‑Fi 전환을 기다리며 여러 번 연결 시도
+  Future<void> _autoStartWithRetries() async {
+    for (var i = 0; i < 8 && mounted && !_live; i++) {
+      await _streamer.probeLocalNetwork();
+      final host = _active.effectiveHost;
+      final port = _active.port;
+      if (i > 0) {
+        if (!mounted) return;
+        setState(() {
+          _failMessage =
+              '브리지 연결 재시도 ${i + 1}/8 · $host:$port\n외부 LTE/5G·Relay 호스트·테넌트 토큰 확인';
+        });
+        await Future<void>.delayed(Duration(milliseconds: 1200 + i * 400));
+      } else {
+        // 첫 시도 전 짧게 대기(스캐너 해제·권한 다이얼로그)
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+      }
+      if (!mounted || _live) return;
+      final reachable = await _tcpReachable(host, port);
+      if (!reachable && i < 7) {
+        if (!mounted) return;
+        setState(() {
+          _failMessage =
+              '호스트에 닿지 않음 · $host:$port\n셀룰러(LTE/5G)에서 외부 Relay에 붙는지 확인 · ${ConnectPayload.lanUnsupportedKo}';
+        });
+        continue;
+      }
+      await _startLiveOnce();
+      if (_live) return;
+    }
+  }
+
+  Future<bool> _tcpReachable(String host, int port) async {
+    try {
+      // 해외 Relay(예: Osaka) · LTE는 2초면 타임아웃이 잦음
+      final s = await Socket.connect(host, port, timeout: const Duration(seconds: 5));
+      s.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _tickBattery() async {
@@ -67,6 +133,27 @@ class _LiveScreenState extends State<LiveScreen> {
       _clock?.cancel();
       return;
     }
+    if (e.kind == StreamerEventKind.state) {
+      final s = e.message ?? '';
+      if (s == 'reconnecting') {
+        setState(() {
+          _live = true;
+          _failMessage = e.detail ?? '재연결 중…';
+        });
+        return;
+      }
+      if (s == 'streaming') {
+        setState(() {
+          _live = true;
+          _failMessage = null;
+        });
+        return;
+      }
+      if (s == 'preview' || s == 'idle') {
+        // 네이티브가 송출만 멈춘 경우(자동 재연결 중이면 reconnecting이 옴)
+        return;
+      }
+    }
     if (e.kind == StreamerEventKind.stats) {
       setState(() {
         _bitrateMbps = e.bitrateMbps ?? _bitrateMbps;
@@ -86,11 +173,16 @@ class _LiveScreenState extends State<LiveScreen> {
       });
       return;
     }
+    await _startLiveOnce();
+  }
+
+  Future<void> _startLiveOnce() async {
+    if (_live) return;
     setState(() => _failMessage = null);
     try {
       await _streamer.start(
-        url: widget.payload.publishUrl,
-        protocol: widget.payload.protocol,
+        url: _active.publishUrl,
+        protocol: _active.protocol,
         width: _settings.width,
         height: _settings.height,
         fps: _settings.fps,
@@ -98,36 +190,47 @@ class _LiveScreenState extends State<LiveScreen> {
         codec: _settings.codec,
         muted: _muted,
       );
+      if (!mounted) return;
       setState(() {
         _live = true;
         _locked = true;
         _liveFor = Duration.zero;
+        _failMessage = null;
       });
+      _clock?.cancel();
       _clock = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted) return;
         setState(() => _liveFor += const Duration(seconds: 1));
       });
     } on StreamerException catch (e) {
-      setState(() => _failMessage = e.code.messageKo);
+      if (!mounted) return;
+      setState(() {
+        _failMessage = '${e.code.messageKo}\n대상: ${_active.publishUrl}';
+      });
     } on PlatformException catch (e) {
       final msg = '${e.code} ${e.message ?? ''}';
+      if (!mounted) return;
       if (msg.contains('not_implemented') || msg.contains('MissingPlugin')) {
         setState(() {
           _failMessage =
-              '네이티브 송출 모듈 연동 전입니다 (RootEncoder/HaishinKit).\n대상: ${widget.payload.publishUrl}';
+              '네이티브 송출 모듈 연동 전입니다 (RootEncoder/HaishinKit).\n대상: ${_active.publishUrl}';
         });
       } else {
-        setState(() => _failMessage = NativeStreamer.classifyPublic(msg).messageKo);
+        setState(() {
+          _failMessage =
+              '${NativeStreamer.classifyPublic(msg).messageKo}\n대상: ${_active.publishUrl}';
+        });
       }
     } catch (e) {
+      if (!mounted) return;
       final s = e.toString();
       if (s.contains('MissingPluginException')) {
         setState(() {
           _failMessage =
-              '네이티브 송출 모듈 연동 전입니다.\n대상: ${widget.payload.publishUrl}';
+              '네이티브 송출 모듈 연동 전입니다.\n대상: ${_active.publishUrl}';
         });
       } else {
-        setState(() => _failMessage = s);
+        setState(() => _failMessage = '$s\n대상: ${_active.publishUrl}');
       }
     }
   }
@@ -142,6 +245,8 @@ class _LiveScreenState extends State<LiveScreen> {
   @override
   void dispose() {
     _clock?.cancel();
+    // 미리보기·송출 모두 해제
+    unawaited(_streamer.stopPreview());
     _streamer.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -154,19 +259,8 @@ class _LiveScreenState extends State<LiveScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 미리보기 자리(네이티브 텍스처 연결 전 플레이스홀더)
-          Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0xFF1A1E28), Color(0xFF0B0D12)],
-              ),
-            ),
-            child: const Center(
-              child: Icon(Icons.videocam, color: Colors.white24, size: 72),
-            ),
-          ),
+          // iOS: HaishinKit MTHKView PlatformView · Android: 플레이스홀더(GO LIVE 시 네이티브 프리뷰)
+          const _CameraPreviewPane(),
           // 오버레이: LIVE 시간 · 비트레이트 · 오디오 · 배터리
           Positioned(
             left: 16,
@@ -194,6 +288,17 @@ class _LiveScreenState extends State<LiveScreen> {
                 Icon(Icons.battery_std, color: _batteryLevel < 20 ? Colors.orange : Colors.white70, size: 16),
                 Text(' $_batteryLevel%', style: const TextStyle(color: Colors.white70, fontSize: 12)),
               ],
+            ),
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            top: MediaQuery.of(context).padding.top + 44,
+            child: Text(
+              _active.publishUrl,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white54, fontSize: 11, fontFamily: 'monospace'),
             ),
           ),
           Positioned(
@@ -266,6 +371,35 @@ class _LiveScreenState extends State<LiveScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// iOS 네이티브 카메라 미리보기. 그 외는 어두운 플레이스홀더.
+class _CameraPreviewPane extends StatelessWidget {
+  const _CameraPreviewPane();
+
+  @override
+  Widget build(BuildContext context) {
+    final useNative = !kIsWeb && Platform.isIOS;
+    if (!useNative) {
+      return Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF1A1E28), Color(0xFF0B0D12)],
+          ),
+        ),
+        child: const Center(
+          child: Icon(Icons.videocam, color: Colors.white24, size: 72),
+        ),
+      );
+    }
+    return const UiKitView(
+      viewType: 'com.anyplan.lte_cam_sender/preview',
+      layoutDirection: TextDirection.ltr,
+      creationParamsCodec: StandardMessageCodec(),
     );
   }
 }

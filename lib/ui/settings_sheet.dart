@@ -1,6 +1,53 @@
 import 'package:flutter/material.dart';
 
 import '../qr/connect_payload.dart';
+import '../qr/device_presets.dart';
+
+/// 송출 품질 프리셋. 우선순위: 실시간 안정 > 단순함 > 화질.
+enum QualityPreset {
+  /// LTE용 최저 부하: 480p · 저비트레이트 · ABR
+  lteStable,
+
+  /// 현장 기본: 720p · 중간 비트레이트 · ABR
+  balanced,
+
+  /// 고화질: 1080p · 높은 비트레이트 (ABR 권장 유지)
+  high,
+}
+
+extension QualityPresetX on QualityPreset {
+  String get labelKo => switch (this) {
+        QualityPreset.lteStable => 'LTE 안정 (480p)',
+        QualityPreset.balanced => '균형 (720p)',
+        QualityPreset.high => '고화질 (1080p)',
+      };
+
+  String get hintKo => switch (this) {
+        QualityPreset.lteStable => '끊김 최소화 · 낮은 비트레이트',
+        QualityPreset.balanced => '일반 LTE · 추천',
+        QualityPreset.high => '와이파이·좋은 LTE용',
+      };
+
+  int get width => switch (this) {
+        QualityPreset.lteStable => 854,
+        QualityPreset.balanced => 1280,
+        QualityPreset.high => 1920,
+      };
+
+  int get height => switch (this) {
+        QualityPreset.lteStable => 480,
+        QualityPreset.balanced => 720,
+        QualityPreset.high => 1080,
+      };
+
+  int get fps => 30;
+
+  int get bitrateKbps => switch (this) {
+        QualityPreset.lteStable => 800,
+        QualityPreset.balanced => 2500,
+        QualityPreset.high => 5000,
+      };
+}
 
 class LiveSettings {
   int width;
@@ -13,6 +60,7 @@ class LiveSettings {
   bool wbLock;
   bool showGuides;
   bool abr;
+  QualityPreset preset;
 
   LiveSettings({
     required this.width,
@@ -25,16 +73,50 @@ class LiveSettings {
     this.wbLock = false,
     this.showGuides = true,
     this.abr = true,
+    this.preset = QualityPreset.lteStable,
   });
 
+  /// QR/제품 연결 직후: 카탈로그 bridgeDefaults를 세션 기본으로 적용.
+  /// 안정성 우선이므로 ABR은 켜 두고, 사용자는 설정에서 최저(LTE 안정)로 내릴 수 있음.
   factory LiveSettings.fromPayload(ConnectPayload p) {
+    final product = productById(p.deviceType);
+    final d = product.bridgeDefaults;
+    final recommended = p.recommendedBitrateKbps > 0
+        ? p.recommendedBitrateKbps
+        : d.recommendedBitrateKbps;
+    final QualityPreset preset;
+    if (recommended <= 1200 || d.height <= 480) {
+      preset = QualityPreset.lteStable;
+    } else if (recommended >= 4500 || d.height >= 1080) {
+      preset = QualityPreset.high;
+    } else {
+      preset = QualityPreset.balanced;
+    }
+    // 제품 기본 해상도·FPS·비트레이트를 우선 적용(오버라이드 가능)
     return LiveSettings(
-      width: 1280,
-      height: 720,
-      fps: 30,
-      bitrateKbps: p.recommendedBitrateKbps.clamp(1000, 10000),
+      width: d.width,
+      height: d.height,
+      fps: d.fps,
+      bitrateKbps: recommended.clamp(500, 10000),
       codec: 'h264',
+      abr: true,
+      preset: preset,
     );
+  }
+
+  void applyPreset(QualityPreset p) {
+    preset = p;
+    width = p.width;
+    height = p.height;
+    fps = p.fps;
+    bitrateKbps = p.bitrateKbps;
+    abr = true; // 안정성 우선: 프리셋 적용 시 ABR 켜기
+  }
+
+  QualityPreset detectPreset() {
+    if (height <= 480) return QualityPreset.lteStable;
+    if (height <= 720) return QualityPreset.balanced;
+    return QualityPreset.high;
   }
 }
 
@@ -63,6 +145,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
       wbLock: widget.initial.wbLock,
       showGuides: widget.initial.showGuides,
       abr: widget.initial.abr,
+      preset: widget.initial.preset,
     );
   }
 
@@ -80,16 +163,49 @@ class _SettingsSheetState extends State<SettingsSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text('송출 설정', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            const Text(
+              '우선: 끊김 없는 실시간 · 외부 LTE/5G Relay QR',
+              style: TextStyle(color: Colors.white38, fontSize: 12),
+            ),
             const SizedBox(height: 12),
-            _label('해상도'),
+            _label('품질 프리셋'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final p in QualityPreset.values)
+                  _chip(
+                    p.labelKo,
+                    s.preset == p && s.height == p.height,
+                    () => setState(() => s.applyPreset(p)),
+                  ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                s.preset.hintKo,
+                style: const TextStyle(color: Colors.white38, fontSize: 12),
+              ),
+            ),
+            _label('해상도 (수동)'),
             Wrap(spacing: 8, children: [
+              _chip('480p', s.height == 480, () => setState(() {
+                    s.width = 854;
+                    s.height = 480;
+                    s.preset = QualityPreset.lteStable;
+                    if (s.bitrateKbps > 1500) s.bitrateKbps = 800;
+                  })),
               _chip('720p', s.height == 720, () => setState(() {
                     s.width = 1280;
                     s.height = 720;
+                    s.preset = QualityPreset.balanced;
                   })),
               _chip('1080p', s.height == 1080, () => setState(() {
                     s.width = 1920;
                     s.height = 1080;
+                    s.preset = QualityPreset.high;
                   })),
             ]),
             _label('프레임'),
@@ -104,15 +220,16 @@ class _SettingsSheetState extends State<SettingsSheet> {
             ]),
             _label('비트레이트 ${s.bitrateKbps} kbps'),
             Slider(
-              min: 1000,
+              min: 500,
               max: 10000,
-              divisions: 18,
-              value: s.bitrateKbps.toDouble(),
+              divisions: 19,
+              value: s.bitrateKbps.clamp(500, 10000).toDouble(),
               activeColor: const Color(0xFF3DD6C6),
               onChanged: (v) => setState(() => s.bitrateKbps = v.round()),
             ),
             SwitchListTile(
               title: const Text('자동 비트레이트(ABR)', style: TextStyle(color: Colors.white70)),
+              subtitle: const Text('LTE에서 끊김 줄이기 — 기본 켜짐', style: TextStyle(color: Colors.white38, fontSize: 12)),
               value: s.abr,
               activeThumbColor: const Color(0xFF3DD6C6),
               onChanged: (v) => setState(() => s.abr = v),
