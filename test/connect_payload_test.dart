@@ -64,6 +64,24 @@ void main() {
     expect(ConnectPayload.hasPlaceholderRelayAuth(p), isFalse);
   });
 
+  test('SRT publishUrl은 percent-encoded streamid 를 디코드해 원문으로 보냄', () {
+    const raw = '''
+{"v":1,"app":"lte-cam-sender","mode":"relay","protocol":"srt","host":"129.225.203.47","port":8890,
+"streamid":"publish:live/anyplan/cam:anyplan:d66c7d51413c80949fa69aa41a12f41f",
+"path":"live/anyplan/cam",
+"srtUrl":"srt://129.225.203.47:8890?streamid=publish%3Alive%2Fanyplan%2Fcam%3Aanyplan%3Ad66c7d51413c80949fa69aa41a12f41f&latency=250",
+"latencyMs":250,"recommendedBitrateKbps":1800}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(p.publishUrl, isNot(contains('%3A')));
+    expect(p.publishUrl, isNot(contains('%2F')));
+    expect(
+      p.publishUrl,
+      'srt://129.225.203.47:8890?streamid=publish:live/anyplan/cam:anyplan:d66c7d51413c80949fa69aa41a12f41f&latency=250&mode=caller',
+    );
+    expect(p.rawSrtStreamId, 'publish:live/anyplan/cam:anyplan:d66c7d51413c80949fa69aa41a12f41f');
+  });
+
   test('YoloBox Pro 기기 필드 파싱', () {
     const raw = '''
 {

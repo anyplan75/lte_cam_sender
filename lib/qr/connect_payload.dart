@@ -157,10 +157,9 @@ class ConnectPayload {
   String get publishUrl {
     final h = effectiveHost;
     if (isSrt) {
-      if (srtUrl != null && srtUrl!.isNotEmpty) {
-        return _rewriteSrtHost(_ensureSrtCallerMode(srtUrl!), h);
-      }
-      final sid = streamid ?? 'publish:liveu';
+      // MediaMTX/libsrt는 streamid를 URL-decode하지 않음.
+      // Uri.toString()/encodeComponent 로 %3A·%2F 가 들어가면 서버가 invalid stream ID 로 거절한다.
+      final sid = rawSrtStreamId;
       return 'srt://$h:$port?streamid=$sid&latency=$latencyMs&mode=caller';
     }
     if (rtmpUrl != null && rtmpUrl!.isNotEmpty) {
@@ -170,15 +169,19 @@ class ConnectPayload {
     return 'rtmp://$h:$port/$p';
   }
 
-  static String _ensureSrtCallerMode(String url) {
-    if (url.contains('mode=')) return url;
-    return url.contains('?') ? '$url&mode=caller' : '$url?mode=caller';
-  }
-
-  static String _rewriteSrtHost(String url, String host) {
-    final u = Uri.tryParse(url);
-    if (u == null || !u.hasScheme) return url;
-    return u.replace(host: host).toString();
+  /// 디코드된 SRT streamid (콜론·슬래시 유지)
+  String get rawSrtStreamId {
+    final direct = streamid?.trim();
+    if (direct != null && direct.isNotEmpty) {
+      return direct.contains('%') ? Uri.decodeComponent(direct) : direct;
+    }
+    final fromUrl = srtUrl?.trim();
+    if (fromUrl != null && fromUrl.isNotEmpty) {
+      final u = Uri.tryParse(fromUrl);
+      final sid = u?.queryParameters['streamid']?.trim();
+      if (sid != null && sid.isNotEmpty) return sid;
+    }
+    return 'publish:liveu';
   }
 
   static String _rewriteRtmpHost(String url, String host) {
