@@ -340,10 +340,8 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private func startSrt(
     url: String, mixer: MediaMixer, width: Int, height: Int, bitrateKbps: Int
   ) async throws {
-    var connectUrl = url
-    if !connectUrl.contains("mode=") {
-      connectUrl += connectUrl.contains("?") ? "&mode=caller" : "?mode=caller"
-    }
+    // libsrt/MediaMTX는 streamid query를 decode하지 않음 → %3A/%2F 원문이면 invalid stream ID
+    let connectUrl = Self.srtUrlWithDecodedStreamId(url)
     guard let uri = URL(string: connectUrl) else {
       throw StreamPluginError.invalidUrl
     }
@@ -355,6 +353,23 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     await mixer.addOutput(stream)
     try await connection.connect(uri)
     await stream.publish()
+  }
+
+  /// percent-encoded streamid 를 디코드한 SRT URL 문자열로 재조립 (mode=caller 보장)
+  static func srtUrlWithDecodedStreamId(_ url: String) -> String {
+    guard var comps = URLComponents(string: url) else {
+      return url.contains("mode=") ? url : (url.contains("?") ? "\(url)&mode=caller" : "\(url)?mode=caller")
+    }
+    var items = comps.queryItems ?? []
+    if let idx = items.firstIndex(where: { $0.name == "streamid" }), let raw = items[idx].value {
+      // queryItems 값은 이미 디코드됨. 재설정하면 absoluteString 에 % 없이 들어감.
+      items[idx] = URLQueryItem(name: "streamid", value: raw)
+    }
+    if !items.contains(where: { $0.name == "mode" }) {
+      items.append(URLQueryItem(name: "mode", value: "caller"))
+    }
+    comps.queryItems = items
+    return comps.url?.absoluteString ?? url
   }
 
   private func startRtmp(

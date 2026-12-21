@@ -122,8 +122,8 @@ class _AdvancedSheetState extends State<AdvancedSheet> {
       final p = 'live/$t/${path.isNotEmpty ? path : preset.path}';
       streamid = 'publish:$p:$t:$tok';
       path = p;
-      srtUrl =
-          'srt://$host:$port?streamid=${Uri.encodeComponent(streamid)}&latency=500&mode=caller';
+      // streamid는 MediaMTX용 원문 유지(% 인코딩 금지)
+      srtUrl = 'srt://$host:$port?streamid=$streamid&latency=500&mode=caller';
       rtmpUrl =
           'rtmp://$host:$port/$p?user=${Uri.encodeComponent(t)}&pass=${Uri.encodeComponent(tok)}';
     }
