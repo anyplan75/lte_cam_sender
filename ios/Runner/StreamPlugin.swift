@@ -226,18 +226,36 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     guard let connection = rtmpConnection else { return }
     statusWatchTask = Task { [weak self] in
       guard let self else { return }
-      for await event in await connection.status {
-        if Task.isCancelled || !self.wantLive { return }
-        let code = event.code
-        let closed =
-          code == RTMPConnection.Code.connectClosed.rawValue
-          || code == RTMPConnection.Code.connectFailed.rawValue
-          || code == RTMPConnection.Code.connectIdleTimeOut.rawValue
-          || code == RTMPConnection.Code.connectAppshutdown.rawValue
-        if closed {
-          self.scheduleAutoReconnect(reason: code)
-          return
+      // 연결 status + 1초 폴링(소켓 RST는 status 전에 올 수 있음)
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask {
+          for await event in await connection.status {
+            if Task.isCancelled || !self.wantLive { return }
+            let code = event.code
+            let closed =
+              code == RTMPConnection.Code.connectClosed.rawValue
+              || code == RTMPConnection.Code.connectFailed.rawValue
+              || code == RTMPConnection.Code.connectIdleTimeOut.rawValue
+              || code == RTMPConnection.Code.connectAppshutdown.rawValue
+            if closed {
+              self.scheduleAutoReconnect(reason: code)
+              return
+            }
+          }
         }
+        group.addTask {
+          try? await Task.sleep(nanoseconds: 2_000_000_000)
+          while !Task.isCancelled && self.wantLive {
+            let connected = await connection.connected
+            if !connected {
+              self.scheduleAutoReconnect(reason: "rtmp_disconnected")
+              return
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+          }
+        }
+        await group.next()
+        group.cancelAll()
       }
     }
   }
@@ -267,8 +285,12 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     publishing = false
     statsTask?.cancel()
     statsTask = nil
+    statusWatchTask?.cancel()
+    statusWatchTask = nil
     reconnectAttempt += 1
-    let delayNs = UInt64(min(8, max(1, reconnectAttempt)) * 1_000_000_000)
+    // 1회차 0.5s → 이후 1·2·4·8s (현장 RST 후 빠른 복귀)
+    let sec = reconnectAttempt == 1 ? 0.5 : Double(min(8, 1 << min(reconnectAttempt - 1, 3)))
+    let delayNs = UInt64(sec * 1_000_000_000)
     emit([
       "type": "state",
       "state": "reconnecting",
@@ -354,8 +376,13 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     var vs = await stream.videoSettings
     let w = max(160, width)
     let h = max(160, height)
+    // Wi‑Fi Direct: 과도 비트레이트는 MediaMTX 큐 적체·Cam RST(~20초)를 키움 → 상한
+    let cappedKbps = min(max(bitrateKbps, 400), 2000)
     vs.videoSize = .init(width: CGFloat(w), height: CGFloat(h))
-    vs.bitRate = max(200_000, bitrateKbps * 1000)
+    vs.bitRate = cappedKbps * 1000
+    // 키프레임 1초 — Bridge BGRA 디코드·재연결 시 빠른 IDR
+    vs.maxKeyFrameIntervalDuration = 1
+    vs.bitRateMode = .average
     await stream.setVideoSettings(vs)
   }
 
