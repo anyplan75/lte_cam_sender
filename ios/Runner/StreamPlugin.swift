@@ -421,7 +421,7 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 
-  /// HaishinKit RTMPStream.info.byteCount → Flutter 통계(Mbps). 없으면 UI가 항상 0.0.
+  /// RTMP는 `RTMPStream.info.byteCount`, SRT는 `SRTConnection.performanceData.mbpsSendRate`.
   private func startStatsLoop() {
     statsTask?.cancel()
     statsTask = Task { [weak self] in
@@ -429,13 +429,11 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       while let self, !Task.isCancelled {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         guard self.publishing else { continue }
-        if let stream = self.srtStream {
-          let info = await stream.info
-          let total = info.byteCount
-          let delta = max(0, total - lastBytes)
-          lastBytes = total
-          let mbps = (Double(delta) * 8.0) / 1_000_000.0
-          self.emit(["type": "stats", "bitrateMbps": mbps])
+        if let connection = self.srtConnection {
+          // SRTStream에는 RTMP식 info가 없음 → 연결 performanceData 사용
+          if let perf = await connection.performanceData {
+            self.emit(["type": "stats", "bitrateMbps": perf.mbpsSendRate])
+          }
         } else if let stream = self.rtmpStream {
           let info = await stream.info
           let total = info.byteCount
