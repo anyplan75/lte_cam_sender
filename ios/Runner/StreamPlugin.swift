@@ -361,13 +361,14 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     let parts = Self.splitRtmpUrl(url)
     // MediaMTX는 E-RTMP fourCcList 등을 싫어해 연결을 바로 끊는 경우가 있음
     // (HaishinKit 문서: 미지원 서버는 fourCcList/videoFourCcInfoMap/audioFourCcInfoMap=nil).
-    // LTE 왕복이 길 수 있어 requestTimeout도 여유 있게.
+    // LTE 왕복이 길 수 있어 requestTimeout도 여유 있게. chunk는 셀룰러 MTU 대비 작게.
     let connection = RTMPConnection(
       fourCcList: nil,
       videoFourCcInfoMap: nil,
       audioFourCcInfoMap: nil,
       capsEx: 0,
-      requestTimeout: 15_000
+      requestTimeout: 15_000,
+      chunkSize: 4096
     )
     let stream = RTMPStream(connection: connection)
     rtmpConnection = connection
@@ -375,7 +376,7 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     await applyVideoSettings(to: stream, width: width, height: height, bitrateKbps: bitrateKbps)
     await mixer.addOutput(stream)
     _ = try await connection.connect(parts.connectUrl)
-    // MediaMTX: stream key 비움. HaishinKit에서 nil은 "중지"이므로 빈 문자열을 보냄.
+    // HaishinKit 권장: stream key는 publish()에. nil은 "중지"이므로 빈 문자열 금지.
     _ = try await stream.publish(parts.streamName)
   }
 
@@ -492,23 +493,40 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     try session.setActive(true)
   }
 
-  /// MediaMTX RTMP 경로 규칙 (OBS와 동일)
-  /// - URL path 전체가 MediaMTX path. Stream key는 비움.
-  /// - Direct: `rtmp://host:1935/iphone` → connect 그 URL, publish `""`
-  /// - Relay: `rtmp://host:1935/live/t/vidiu?user&pass` → connect 그 URL(쿼리 유지), publish `""`
-  /// - 예전 nginx식(connect `/` + publish path)은 MediaMTX에서 path가 안 맞거나 거절됨.
+  /// MediaMTX + HaishinKit RTMP 경로 (OBS Studio와 동일)
+  /// - connect: `rtmp://host:port/live/<tenant>` (app 경로만)
+  /// - publish: `cam?user=…&pass=…` (stream key + 인증 쿼리)
+  /// - Direct 단층: `rtmp://host/iphone` → connect `/`, publish `iphone`
+  ///
+  /// 이전(connect에 path 전체 + publish `""`)은 ffmpeg는 되지만, HaishinKit·셀룰러에서
+  /// MediaMTX가 connect 직후 EOF로 끊는 경우가 많음(서버 로그: opened→EOF, auth 로그 없음).
   static func splitRtmpUrl(_ raw: String) -> (connectUrl: String, streamName: String) {
     guard var comps = URLComponents(string: raw) else {
-      return (raw, "")
+      return (raw, "cam")
     }
-    let trimmed = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    if trimmed.isEmpty {
+    let segments = comps.path.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+    let query = comps.percentEncodedQuery
+    // 인증은 MediaMTX/OBS처럼 stream key 쪽에 붙인다.
+    comps.percentEncodedQuery = nil
+
+    if segments.isEmpty {
       comps.path = "/"
-      return (comps.string ?? raw, "iphone")
+      let stream = query.map { "cam?\($0)" } ?? "cam"
+      return (comps.string ?? raw, stream)
     }
-    // path 세그먼트는 모두 connect URL에 남기고, publish 이름은 빈 문자열(OBS Stream key 비움).
-    comps.path = "/\(trimmed)"
-    return (comps.string ?? raw, "")
+
+    if segments.count == 1 {
+      comps.path = "/"
+      let name = segments[0]
+      let stream = query.map { "\(name)?\($0)" } ?? name
+      return (comps.string ?? raw, stream)
+    }
+
+    let app = segments.dropLast().joined(separator: "/")
+    let key = segments.last!
+    comps.path = "/\(app)"
+    let stream = query.map { "\(key)?\($0)" } ?? key
+    return (comps.string ?? raw, stream)
   }
 
   static func classify(_ msg: String) -> String {
