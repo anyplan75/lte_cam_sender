@@ -73,6 +73,15 @@ class ConnectPayload {
     return isPrivateOrLocalHost(p.host);
   }
 
+  /// 외부 LTE cleartext RTMP는 셀룰러에서 opened→EOF — Relay는 SRT만
+  static const relayRtmpUnsupportedKo =
+      '외부 Relay는 SRT(UDP 8890)만 지원합니다. Bridge에서 최신 SRT QR을 다시 스캔하세요. (셀룰러 RTMP는 연결이 바로 끊깁니다)';
+
+  static bool isUnsupportedRelayRtmp(ConnectPayload p) {
+    if (p.isDirect) return false;
+    return !p.isSrt;
+  }
+
   /// Bridge가 토큰 없이 만든 자리표시자 Relay (연결 불가)
   static bool hasPlaceholderRelayAuth(ConnectPayload p) {
     if (p.isDirect) return false;
@@ -85,6 +94,15 @@ class ConnectPayload {
         blob.contains('pass=TOKEN') ||
         blob.contains('user=TENANT')) {
       return true;
+    }
+    // RTMP만 user/pass 쿼리 검사. SRT는 streamid(위 blob)에 인증이 있음.
+    if (p.isSrt) {
+      final sid = p.streamid ?? '';
+      // publish:live/<tenant>/<path>:<user>:<pass> → 콜론 3개(파트 4)
+      if (sid.isEmpty || ':'.allMatches(sid).length < 3) {
+        return true;
+      }
+      return false;
     }
     final url = p.rtmpUrl ?? p.publishUrl;
     final u = Uri.tryParse(url);

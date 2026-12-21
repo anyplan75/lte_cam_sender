@@ -5,8 +5,8 @@ import SRTHaishinKit
 import UIKit
 
 /// iOS 송출: HaishinKit MediaMixer + SRT/RTMP publish (2.0.x)
-/// Direct MediaMTX: SRT `publish:liveu` · RTMP path `vidiu` / `iphone`
-/// 미리보기: MTHKView PlatformView (GO LIVE 전에도 카메라 표시)
+/// 외부 Relay(폰): SRT UDP 8890 — `publish:live/<tenant>/<path>:<user>:<pass>`
+/// RTMP는 외부 LTE에서 쓰지 않음(셀룰러 opened→EOF). 미리보기: MTHKView
 public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var eventSink: FlutterEventSink?
   private var mixer: MediaMixer?
@@ -335,6 +335,8 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     await mixer.addOutput(previewView)
   }
 
+  /// MediaMTX SRT Caller 게시.
+  /// URL 예: `srt://host:8890?streamid=publish:live/<tenant>/<path>:<user>:<pass>&latency=500&mode=caller`
   private func startSrt(
     url: String, mixer: MediaMixer, width: Int, height: Int, bitrateKbps: Int
   ) async throws {
@@ -427,7 +429,14 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       while let self, !Task.isCancelled {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         guard self.publishing else { continue }
-        if let stream = self.rtmpStream {
+        if let stream = self.srtStream {
+          let info = await stream.info
+          let total = info.byteCount
+          let delta = max(0, total - lastBytes)
+          lastBytes = total
+          let mbps = (Double(delta) * 8.0) / 1_000_000.0
+          self.emit(["type": "stats", "bitrateMbps": mbps])
+        } else if let stream = self.rtmpStream {
           let info = await stream.info
           let total = info.byteCount
           let delta = max(0, total - lastBytes)

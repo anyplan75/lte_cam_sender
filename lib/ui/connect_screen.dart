@@ -96,6 +96,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
         });
         continue;
       }
+      if (ConnectPayload.isUnsupportedRelayRtmp(p)) {
+        setState(() {
+          _error = ConnectPayload.relayRtmpUnsupportedKo;
+        });
+        continue;
+      }
       // 스캔한 mode/host를 즉시 저장하고 Live로 진입
       _handlingQr = true;
       _savePayload(p, goLive: true);
@@ -122,6 +128,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
       if (!mounted) return;
       setState(() {
         _error = ConnectPayload.lanUnsupportedKo;
+      });
+      return;
+    }
+    if (ConnectPayload.isUnsupportedRelayRtmp(p)) {
+      _handlingQr = false;
+      if (!mounted) return;
+      setState(() {
+        _error = ConnectPayload.relayRtmpUnsupportedKo;
       });
       return;
     }
