@@ -26,7 +26,6 @@ class _LiveScreenState extends State<LiveScreen> {
   bool _live = false;
   bool _locked = false;
   bool _muted = false;
-  bool _triedDirectFallback = false;
   int _batteryLevel = 100;
   double _bitrateMbps = 0;
   double _audioDb = -60;
@@ -83,7 +82,7 @@ class _LiveScreenState extends State<LiveScreen> {
         if (!mounted) return;
         setState(() {
           _failMessage =
-              '브리지 연결 재시도 ${i + 1}/8 · $host:$port\n로컬 네트워크 허용·같은 Wi‑Fi·Direct QR 확인';
+              '브리지 연결 재시도 ${i + 1}/8 · $host:$port\n외부 LTE/5G·Relay 호스트·테넌트 토큰 확인';
         });
         await Future<void>.delayed(Duration(milliseconds: 1200 + i * 400));
       } else {
@@ -96,7 +95,7 @@ class _LiveScreenState extends State<LiveScreen> {
         if (!mounted) return;
         setState(() {
           _failMessage =
-              '호스트에 닿지 않음 · $host:$port\n아이폰 설정→앱→로컬 네트워크 허용 · 브리지 Direct·같은 Wi‑Fi';
+              '호스트에 닿지 않음 · $host:$port\n셀룰러(LTE/5G)에서 외부 Relay에 붙는지 확인 · ${ConnectPayload.lanUnsupportedKo}';
         });
         continue;
       }
@@ -203,13 +202,11 @@ class _LiveScreenState extends State<LiveScreen> {
         setState(() => _liveFor += const Duration(seconds: 1));
       });
     } on StreamerException catch (e) {
-      if (await _tryDirectFallback()) return;
       if (!mounted) return;
       setState(() {
         _failMessage = '${e.code.messageKo}\n대상: ${_active.publishUrl}';
       });
     } on PlatformException catch (e) {
-      if (await _tryDirectFallback()) return;
       final msg = '${e.code} ${e.message ?? ''}';
       if (!mounted) return;
       if (msg.contains('not_implemented') || msg.contains('MissingPlugin')) {
@@ -224,7 +221,6 @@ class _LiveScreenState extends State<LiveScreen> {
         });
       }
     } catch (e) {
-      if (await _tryDirectFallback()) return;
       if (!mounted) return;
       final s = e.toString();
       if (s.contains('MissingPluginException')) {
@@ -235,46 +231,6 @@ class _LiveScreenState extends State<LiveScreen> {
       } else {
         setState(() => _failMessage = '$s\n대상: ${_active.publishUrl}');
       }
-    }
-  }
-
-  /// Relay 실패 시 Bridge가 Direct(LAN)면 hosts.lan으로 한 번 자동 재연결
-  Future<bool> _tryDirectFallback() async {
-    if (_triedDirectFallback) return false;
-    final fb = _active.directFallbackFromHosts();
-    if (fb == null) return false;
-    _triedDirectFallback = true;
-    if (!mounted) return false;
-    setState(() {
-      _active = fb;
-      _failMessage = 'Relay 실패 → Direct LAN(${fb.host})으로 재시도…';
-    });
-    try {
-      await _streamer.start(
-        url: fb.publishUrl,
-        protocol: fb.protocol,
-        width: _settings.width,
-        height: _settings.height,
-        fps: _settings.fps,
-        bitrateKbps: _settings.bitrateKbps,
-        codec: _settings.codec,
-        muted: _muted,
-      );
-      if (!mounted) return true;
-      setState(() {
-        _live = true;
-        _locked = true;
-        _liveFor = Duration.zero;
-        _failMessage = null;
-      });
-      _clock?.cancel();
-      _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted) return;
-        setState(() => _liveFor += const Duration(seconds: 1));
-      });
-      return true;
-    } catch (_) {
-      return false;
     }
   }
 

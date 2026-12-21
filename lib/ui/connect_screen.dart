@@ -78,15 +78,21 @@ class _ConnectScreenState extends State<ConnectScreen> {
         final looksRelayPlaceholder = raw.contains('TENANT') || raw.contains('TOKEN');
         setState(() {
           _error = looksRelayPlaceholder
-              ? 'Relay 토큰이 비어 있는 QR입니다. 브리지에서 Direct를 고른 뒤 QR을 다시 스캔하세요.'
-              : '브리지 QR이 아닙니다. LTE-NDI-Bridge 화면의 QR을 스캔하세요.';
+              ? 'Relay 토큰이 비어 있는 QR입니다. 브리지 서버 설정에 테넌트·토큰을 넣고 외부 Relay QR을 다시 스캔하세요.'
+              : '브리지 QR이 아닙니다. LTE-NDI-Bridge 화면의 외부 Relay QR을 스캔하세요.';
         });
         continue;
       }
       if (ConnectPayload.hasPlaceholderRelayAuth(p)) {
         setState(() {
           _error =
-              'Relay 자리표시자(TENANT/TOKEN) QR입니다. 브리지 Direct QR을 스캔하세요.';
+              'Relay 자리표시자(TENANT/TOKEN) QR입니다. 브리지에 테넌트·토큰을 입력한 뒤 외부 Relay QR을 스캔하세요.';
+        });
+        continue;
+      }
+      if (ConnectPayload.isUnsupportedLanTarget(p)) {
+        setState(() {
+          _error = ConnectPayload.lanUnsupportedKo;
         });
         continue;
       }
@@ -107,7 +113,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
       if (!mounted) return;
       setState(() {
         _error =
-            'Relay 자리표시자(TENANT/TOKEN)는 연결할 수 없습니다. 브리지 Direct QR을 스캔하세요.';
+            'Relay 자리표시자(TENANT/TOKEN)는 연결할 수 없습니다. 브리지에 테넌트·토큰을 넣고 외부 Relay QR을 스캔하세요.';
+      });
+      return;
+    }
+    if (ConnectPayload.isUnsupportedLanTarget(p)) {
+      _handlingQr = false;
+      if (!mounted) return;
+      setState(() {
+        _error = ConnectPayload.lanUnsupportedKo;
       });
       return;
     }

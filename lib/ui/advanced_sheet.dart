@@ -16,7 +16,7 @@ class _AdvancedSheetState extends State<AdvancedSheet> {
   static const _keyCompany = 'last_company_id';
   static const _keyDevice = 'last_device_type_id';
 
-  String _mode = 'direct';
+  String _mode = 'relay';
   String _companyId = 'liveu';
   String _deviceType = 'liveu';
   String _protocol = 'srt';
@@ -101,6 +101,12 @@ class _AdvancedSheetState extends State<AdvancedSheet> {
     final host = _host.text.trim();
     final port = int.tryParse(_port.text.trim()) ?? (_protocol == 'srt' ? 8890 : 1935);
     if (host.isEmpty) return;
+    if (_mode == 'direct' || ConnectPayload.isPrivateOrLocalHost(host)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(ConnectPayload.lanUnsupportedKo)),
+      );
+      return;
+    }
 
     final preset = productById(_deviceType);
     String? streamid = _streamid.text.trim();
@@ -249,8 +255,23 @@ class _AdvancedSheetState extends State<AdvancedSheet> {
               ),
             ],
             const SizedBox(height: 12),
-            _seg(['direct', 'relay'], _mode, (v) => setState(() => _mode = v)),
-            const SizedBox(height: 8),
+            _seg(['relay', 'direct'], _mode, (v) {
+              if (v == 'direct') {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text(ConnectPayload.lanUnsupportedKo)),
+                );
+                setState(() => _mode = 'relay');
+                return;
+              }
+              setState(() => _mode = v);
+            }),
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text(
+                '외부 Relay 전용 · Direct/LAN은 지원하지 않습니다',
+                style: TextStyle(color: Colors.white38, fontSize: 11),
+              ),
+            ),
             if (isCustom)
               _seg(['srt', 'rtmp'], _protocol, (v) {
                 setState(() {

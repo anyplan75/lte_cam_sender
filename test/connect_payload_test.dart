@@ -125,7 +125,7 @@ void main() {
     expect(ConnectPayload.hasPlaceholderRelayAuth(p), isTrue);
   });
 
-  test('Relay 실패 시 hosts.lan Direct 폴백', () {
+  test('외부 전용 — Direct/LAN 폴백 없음', () {
     const raw = '''
 {"v":1,"app":"lte-cam-sender","mode":"relay","protocol":"rtmp",
  "host":"129.225.203.47","port":1935,"path":"live/demo/iphone",
@@ -135,10 +135,20 @@ void main() {
 ''';
     final p = ConnectPayload.tryParse(raw)!;
     expect(ConnectPayload.hasPlaceholderRelayAuth(p), isFalse);
-    final fb = p.directFallbackFromHosts()!;
-    expect(fb.mode, 'direct');
-    expect(fb.host, '192.168.10.59');
-    expect(fb.path, 'iphone');
-    expect(fb.publishUrl, 'rtmp://192.168.10.59:1935/iphone');
+    expect(p.directFallbackFromHosts(), isNull);
+    expect(ConnectPayload.isUnsupportedLanTarget(p), isFalse);
+  });
+
+  test('Direct·사설 IP는 외부 전용 정책에서 거부', () {
+    const directRaw = '''
+{"v":1,"app":"lte-cam-sender","mode":"direct","protocol":"rtmp",
+ "host":"192.168.10.59","port":1935,"path":"iphone",
+ "rtmpUrl":"rtmp://192.168.10.59:1935/iphone",
+ "latencyMs":500,"recommendedBitrateKbps":1800}
+''';
+    final d = ConnectPayload.tryParse(directRaw)!;
+    expect(ConnectPayload.isUnsupportedLanTarget(d), isTrue);
+    expect(ConnectPayload.isPrivateOrLocalHost('172.30.1.45'), isTrue);
+    expect(ConnectPayload.isPrivateOrLocalHost('129.225.203.47'), isFalse);
   });
 }
