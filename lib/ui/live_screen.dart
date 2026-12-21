@@ -106,7 +106,8 @@ class _LiveScreenState extends State<LiveScreen> {
 
   Future<bool> _tcpReachable(String host, int port) async {
     try {
-      final s = await Socket.connect(host, port, timeout: const Duration(seconds: 2));
+      // 해외 Relay(예: Osaka) · LTE는 2초면 타임아웃이 잦음
+      final s = await Socket.connect(host, port, timeout: const Duration(seconds: 5));
       s.destroy();
       return true;
     } catch (_) {
