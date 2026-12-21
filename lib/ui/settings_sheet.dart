@@ -165,7 +165,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
             const Text('송출 설정', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             const Text(
-              '우선: 끊김 없는 실시간 · QR Direct 유지',
+              '우선: 끊김 없는 실시간 · 외부 LTE/5G Relay QR',
               style: TextStyle(color: Colors.white38, fontSize: 12),
             ),
             const SizedBox(height: 12),

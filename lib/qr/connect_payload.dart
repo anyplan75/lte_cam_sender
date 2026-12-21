@@ -53,6 +53,26 @@ class ConnectPayload {
   bool get isDirect => mode == 'direct';
   bool get isSrt => protocol == 'srt';
 
+  /// 내부망(LAN)은 제품에서 지원·권장하지 않음 — 같은 망이면 NDI.
+  static const lanUnsupportedKo =
+      '내부망(같은 Wi‑Fi/LAN)은 지원·권장하지 않습니다. 같은 망이면 NDI를 쓰세요. Bridge/Cam은 외부 LTE·5G·외부 네트워크 전용입니다.';
+
+  /// 사설 LAN / CGNAT / Tailscale — 외부 LTE 릴레이 호스트가 아님
+  static bool isPrivateOrLocalHost(String ip) {
+    final h = ip.trim().toLowerCase();
+    if (h.isEmpty || h == 'localhost' || h == '127.0.0.1') return true;
+    if (h.startsWith('192.168.') || h.startsWith('10.')) return true;
+    if (RegExp(r'^172\.(1[6-9]|2\d|3[0-1])\.').hasMatch(h)) return true;
+    if (h.startsWith('100.')) return true; // Tailscale / CGNAT
+    return false;
+  }
+
+  /// Direct 모드이거나 사설 호스트면 외부 전용 정책에 맞지 않음
+  static bool isUnsupportedLanTarget(ConnectPayload p) {
+    if (p.isDirect) return true;
+    return isPrivateOrLocalHost(p.host);
+  }
+
   /// Bridge가 토큰 없이 만든 자리표시자 Relay (연결 불가)
   static bool hasPlaceholderRelayAuth(ConnectPayload p) {
     if (p.isDirect) return false;
@@ -79,57 +99,8 @@ class ConnectPayload {
     return false;
   }
 
-  /// Relay 실패 시 hosts.lan 으로 Direct 재시도
-  ConnectPayload? directFallbackFromHosts() {
-    if (isDirect) return null;
-    final lan = hostLan?.trim();
-    if (lan == null || lan.isEmpty) return null;
-    final segments =
-        (path ?? '').split('/').where((s) => s.isNotEmpty).toList();
-    final shortPath = segments.isNotEmpty ? segments.last : 'iphone';
-    if (isSrt) {
-      final sid = 'publish:$shortPath';
-      return ConnectPayload(
-        v: v,
-        app: app,
-        mode: 'direct',
-        protocol: 'srt',
-        host: lan,
-        port: 8890,
-        streamid: sid,
-        path: shortPath,
-        srtUrl: 'srt://$lan:8890?streamid=$sid&latency=$latencyMs&mode=caller',
-        latencyMs: latencyMs,
-        recommendedBitrateKbps: recommendedBitrateKbps,
-        note: 'Relay 실패 → Direct LAN 재시도',
-        hostLan: hostLan,
-        hostTailscale: hostTailscale,
-        deviceType: deviceType,
-        deviceLabel: deviceLabel,
-        ndiName: ndiName,
-        connectionId: connectionId,
-      );
-    }
-    return ConnectPayload(
-      v: v,
-      app: app,
-      mode: 'direct',
-      protocol: 'rtmp',
-      host: lan,
-      port: 1935,
-      path: shortPath,
-      rtmpUrl: 'rtmp://$lan:1935/$shortPath',
-      latencyMs: latencyMs,
-      recommendedBitrateKbps: recommendedBitrateKbps,
-      note: 'Relay 실패 → Direct LAN 재시도',
-      hostLan: hostLan,
-      hostTailscale: hostTailscale,
-      deviceType: deviceType,
-      deviceLabel: deviceLabel,
-      ndiName: ndiName,
-      connectionId: connectionId,
-    );
-  }
+  /// 외부 LTE 전용 — Direct/LAN 폴백 없음
+  ConnectPayload? directFallbackFromHosts() => null;
 
   String get displayDeviceLabel {
     if (deviceLabel != null && deviceLabel!.trim().isNotEmpty) {
