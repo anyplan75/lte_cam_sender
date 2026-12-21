@@ -179,10 +179,18 @@ class _LiveScreenState extends State<LiveScreen> {
   Future<void> _startLiveOnce() async {
     if (_live) return;
     setState(() => _failMessage = null);
+    // 외부 Relay cleartext RTMP는 셀룰러 EOF — SRT QR만 GO LIVE
+    if (ConnectPayload.isUnsupportedRelayRtmp(_active)) {
+      setState(() {
+        _failMessage =
+            '${ConnectPayload.relayRtmpUnsupportedKo}\n대상: ${_active.publishUrl}';
+      });
+      return;
+    }
     try {
       await _streamer.start(
         url: _active.publishUrl,
-        protocol: _active.protocol,
+        protocol: _active.isSrt ? 'srt' : _active.protocol,
         width: _settings.width,
         height: _settings.height,
         fps: _settings.fps,

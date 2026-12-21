@@ -34,7 +34,7 @@ void main() {
     expect(ConnectPayload.tryParse(raw), isNull);
   });
 
-  test('Relay RTMP QR 파싱', () {
+  test('Relay RTMP QR 파싱·외부 정책 거부', () {
     const raw = '''
 {"v":1,"app":"lte-cam-sender","mode":"relay","protocol":"rtmp","host":"129.225.203.47","port":1935,
 "path":"live/demo_user/vidiu","rtmpUrl":"rtmp://129.225.203.47:1935/live/demo_user/vidiu?user=demo_user&pass=x",
@@ -44,6 +44,24 @@ void main() {
     expect(p, isNotNull);
     expect(p!.mode, 'relay');
     expect(p.publishUrl, startsWith('rtmp://'));
+    expect(ConnectPayload.isUnsupportedRelayRtmp(p), isTrue);
+  });
+
+  test('Relay SRT QR 파싱·허용', () {
+    const raw = '''
+{"v":1,"app":"lte-cam-sender","mode":"relay","protocol":"srt","host":"129.225.203.47","port":8890,
+"streamid":"publish:live/anyplan/iphone:anyplan:secret",
+"path":"live/anyplan/iphone",
+"srtUrl":"srt://129.225.203.47:8890?streamid=publish%3Alive%2Fanyplan%2Fiphone%3Aanyplan%3Asecret&latency=500",
+"latencyMs":500,"recommendedBitrateKbps":1800}
+''';
+    final p = ConnectPayload.tryParse(raw)!;
+    expect(p.isSrt, isTrue);
+    expect(p.port, 8890);
+    expect(p.publishUrl, contains('srt://'));
+    expect(p.publishUrl, contains('8890'));
+    expect(ConnectPayload.isUnsupportedRelayRtmp(p), isFalse);
+    expect(ConnectPayload.hasPlaceholderRelayAuth(p), isFalse);
   });
 
   test('YoloBox Pro 기기 필드 파싱', () {
