@@ -359,7 +359,16 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     url: String, mixer: MediaMixer, width: Int, height: Int, bitrateKbps: Int
   ) async throws {
     let parts = Self.splitRtmpUrl(url)
-    let connection = RTMPConnection()
+    // MediaMTX는 E-RTMP fourCcList 등을 싫어해 연결을 바로 끊는 경우가 있음
+    // (HaishinKit 문서: 미지원 서버는 fourCcList/videoFourCcInfoMap/audioFourCcInfoMap=nil).
+    // LTE 왕복이 길 수 있어 requestTimeout도 여유 있게.
+    let connection = RTMPConnection(
+      fourCcList: nil,
+      videoFourCcInfoMap: nil,
+      audioFourCcInfoMap: nil,
+      capsEx: 0,
+      requestTimeout: 15_000
+    )
     let stream = RTMPStream(connection: connection)
     rtmpConnection = connection
     rtmpStream = stream
