@@ -13,35 +13,60 @@ class IntercomFloatMessage {
   IntercomFloatMessage({required this.nickname, required this.text});
 }
 
-/// 기존 인터컴 게스트 입장과 동일:
+/// 기존 인터컴 게스트 입장:
 /// POST /api/join-token → Socket.IO room:join → caption:text / macro:event
+/// 비밀번호만 필수. 같은 비밀번호 방이 여러 개면 목록을 돌려 고르게 함.
 class IntercomClient {
   io.Socket? _socket;
   final _messages = StreamController<IntercomFloatMessage>.broadcast();
   final _status = StreamController<String>.broadcast();
+  final _rooms = StreamController<List<String>>.broadcast();
+  IntercomSettings? _last;
 
   Stream<IntercomFloatMessage> get messages => _messages.stream;
   Stream<String> get status => _status.stream;
+  Stream<List<String>> get roomChoices => _rooms.stream;
 
-  Future<void> start(IntercomSettings s) async {
+  Future<void> start(IntercomSettings s, {String? roomId}) async {
     await stop();
+    _last = s;
     if (!s.canJoin) {
-      _status.add('인터컴: 비밀번호·이름·소속·서버를 설정에서 확인하세요');
+      _status.add('인터컴: 초대 비밀번호(4자 이상)를 설정에서 확인하세요');
       return;
     }
-    final base = s.signalingUrl.trim().replaceAll(RegExp(r'/$'), '');
+    final base = s.resolvedUrl;
     _status.add('인터컴 입장 중…');
     try {
-      final tokenBody = await _postJson('$base/api/join-token', {
+      final payload = <String, dynamic>{
         'inviteSecret': s.inviteSecret.trim(),
-      });
+      };
+      final picked = (roomId ?? s.roomId).trim().toUpperCase();
+      if (picked.isNotEmpty) payload['roomId'] = picked;
+      final tokenBody = await _postJson('$base/api/join-token', payload);
+      if (tokenBody['code'] == 'invite_overlap') {
+        final rooms = <String>[];
+        final raw = tokenBody['rooms'];
+        if (raw is List) {
+          for (final item in raw) {
+            if (item is Map && item['roomId'] != null) {
+              final id = item['roomId'].toString().trim().toUpperCase();
+              if (id.isNotEmpty) rooms.add(id);
+            }
+          }
+        }
+        _rooms.add(rooms);
+        _status.add((tokenBody['message'] as String?) ?? '같은 비밀번호의 방이 여러 개입니다. 목록에서 고르세요');
+        return;
+      }
+      _rooms.add(const []);
       final token = tokenBody['token'] as String?;
-      final roomId = (tokenBody['roomId'] as String?)?.trim().toUpperCase();
-      if (token == null || roomId == null || roomId.isEmpty) {
+      final resolvedRoom = (tokenBody['roomId'] as String?)?.trim().toUpperCase();
+      if (token == null || resolvedRoom == null || resolvedRoom.isEmpty) {
         _status.add((tokenBody['message'] as String?) ?? '입장 티켓을 받지 못했습니다');
         return;
       }
       final spec = intercomJoinSpec(s.affiliation);
+      final nick = s.resolvedNickname;
       final socket = io.io(
         base,
         io.OptionBuilder()
@@ -66,8 +91,8 @@ class IntercomClient {
 
       final ack = Completer<Map<String, dynamic>>();
       socket.emitWithAck('room:join', {
-        'roomId': roomId,
-        'nickname': s.nickname.trim(),
+        'roomId': resolvedRoom,
+        'nickname': nick,
         'role': spec.role,
         'channel': spec.channel,
         'joinToken': token,
@@ -85,7 +110,7 @@ class IntercomClient {
         await stop();
         return;
       }
-      _status.add('인터컴 연결 · ${s.nickname.trim()} · ${spec.label}');
+      _status.add('인터컴 연결 · $nick · ${spec.label}');
       socket.on('caption:text', (dynamic raw) {
         if (raw is! Map) return;
         final text = (raw['text'] as String?)?.trim() ?? '';
@@ -113,6 +138,12 @@ class IntercomClient {
     }
   }
 
+  Future<void> pickRoom(String roomId) async {
+    final s = _last;
+    if (s == null) return;
+    await start(s, roomId: roomId);
+  }
+
   Future<void> stop() async {
     final s = _socket;
     _socket = null;
@@ -128,6 +159,7 @@ class IntercomClient {
     await stop();
     await _messages.close();
     await _status.close();
+    await _rooms.close();
   }
 
   Future<Map<String, dynamic>> _postJson(String url, Map<String, dynamic> body) async {

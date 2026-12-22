@@ -26,8 +26,10 @@ class _LiveScreenState extends State<LiveScreen> {
   final _intercom = IntercomClient();
   StreamSubscription<IntercomFloatMessage>? _intercomMsgSub;
   StreamSubscription<String>? _intercomStatusSub;
+  StreamSubscription<List<String>>? _intercomRoomsSub;
   String? _intercomFloat;
   String? _intercomStatus;
+  List<String> _intercomRooms = const [];
   Timer? _clock;
   Duration _liveFor = Duration.zero;
   bool _live = false;
@@ -277,6 +279,9 @@ class _LiveScreenState extends State<LiveScreen> {
     _intercomStatusSub = _intercom.status.listen((t) {
       if (mounted) setState(() => _intercomStatus = t);
     });
+    _intercomRoomsSub = _intercom.roomChoices.listen((rooms) {
+      if (mounted) setState(() => _intercomRooms = rooms);
+    });
     await _intercom.start(s);
   }
 
@@ -285,6 +290,7 @@ class _LiveScreenState extends State<LiveScreen> {
     _clock?.cancel();
     _intercomMsgSub?.cancel();
     _intercomStatusSub?.cancel();
+    _intercomRoomsSub?.cancel();
     unawaited(_intercom.dispose());
     // 미리보기·송출 모두 해제
     unawaited(_streamer.stopPreview());
@@ -347,7 +353,7 @@ class _LiveScreenState extends State<LiveScreen> {
             bottom: MediaQuery.of(context).padding.bottom + 100,
             child: _AudioMeter(db: _audioDb),
           ),
-          if (_intercomFloat != null || _intercomStatus != null)
+          if (_intercomFloat != null || _intercomStatus != null || _intercomRooms.isNotEmpty)
             Positioned(
               left: 16,
               right: 16,
@@ -369,6 +375,25 @@ class _LiveScreenState extends State<LiveScreen> {
                         _intercomFloat!,
                         style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
                       ),
+                    if (_intercomRooms.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final id in _intercomRooms)
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF3B82F6),
+                                foregroundColor: Colors.white,
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: () => unawaited(_intercom.pickRoom(id)),
+                              child: Text(id),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),

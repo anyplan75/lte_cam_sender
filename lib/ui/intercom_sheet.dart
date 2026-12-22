@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../intercom/intercom_join.dart';
 import '../services/intercom_store.dart';
 
-/// 기존 스마트인터컴 게스트 입장과 같음: 비밀번호 · 이름 · 소속.
+/// 스마트인터컴 게스트 입장: 초대 비밀번호만 필수. 이름·소속·서버는 선택.
 class IntercomSheet extends StatefulWidget {
   const IntercomSheet({super.key, required this.initial});
   final IntercomSettings initial;
@@ -27,6 +27,7 @@ class _IntercomSheetState extends State<IntercomSheet> {
       inviteSecret: widget.initial.inviteSecret,
       affiliation: widget.initial.affiliation,
       signalingUrl: widget.initial.signalingUrl,
+      roomId: widget.initial.roomId,
     );
     _name = TextEditingController(text: s.nickname);
     _secret = TextEditingController(text: s.inviteSecret);
@@ -60,7 +61,7 @@ class _IntercomSheetState extends State<IntercomSheet> {
             ),
             const SizedBox(height: 4),
             const Text(
-              '기존 인터컴 앱과 같이 게스트로 입장합니다. 시작 전에 정하세요.',
+              '초대 비밀번호만 맞으면 입장합니다. 같은 비밀번호의 방이 여러 개면 목록에서 고릅니다.',
               style: TextStyle(color: Colors.white38, fontSize: 12),
             ),
             SwitchListTile(
@@ -88,13 +89,13 @@ class _IntercomSheetState extends State<IntercomSheet> {
               controller: _name,
               style: const TextStyle(color: Colors.white),
               decoration: const InputDecoration(
-                labelText: '이름',
+                labelText: '이름 (선택)',
                 labelStyle: TextStyle(color: Colors.white54),
-                hintText: 'CAM1',
+                hintText: '비우면 CAM',
               ),
             ),
             const SizedBox(height: 12),
-            const Text('소속', style: TextStyle(color: Colors.white54, fontSize: 12)),
+            const Text('소속 (선택)', style: TextStyle(color: Colors.white54, fontSize: 12)),
             const SizedBox(height: 6),
             DropdownButtonFormField<String>(
               initialValue: intercomAffiliations.any((e) => e['id'] == s.affiliation)
@@ -114,9 +115,9 @@ class _IntercomSheetState extends State<IntercomSheet> {
               controller: _url,
               style: const TextStyle(color: Colors.white, fontSize: 13),
               decoration: const InputDecoration(
-                labelText: '인터컴 서버',
+                labelText: '인터컴 서버 (선택)',
                 labelStyle: TextStyle(color: Colors.white54),
-                hintText: '기존 인터컴 앱과 같은 서버 주소',
+                hintText: '비우면 기존 인터컴과 같은 서버',
               ),
             ),
             const SizedBox(height: 16),
