@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../intercom/intercom_join.dart';
 import '../services/intercom_store.dart';
 
-/// 스마트인터컴 게스트 입장: 초대 비밀번호만 필수. 이름·소속·서버는 선택.
+/// 스마트인터컴 입장: 이름·전화번호·비밀번호와 초대 비밀번호가 필요.
 class IntercomSheet extends StatefulWidget {
   const IntercomSheet({super.key, required this.initial});
   final IntercomSettings initial;
@@ -15,6 +15,8 @@ class IntercomSheet extends StatefulWidget {
 class _IntercomSheetState extends State<IntercomSheet> {
   late IntercomSettings s;
   late final TextEditingController _name;
+  late final TextEditingController _phone;
+  late final TextEditingController _password;
   late final TextEditingController _secret;
   late final TextEditingController _url;
 
@@ -24,12 +26,16 @@ class _IntercomSheetState extends State<IntercomSheet> {
     s = IntercomSettings(
       enabled: widget.initial.enabled,
       nickname: widget.initial.nickname,
+      phone: widget.initial.phone,
+      password: widget.initial.password,
       inviteSecret: widget.initial.inviteSecret,
       affiliation: widget.initial.affiliation,
       signalingUrl: widget.initial.signalingUrl,
       roomId: widget.initial.roomId,
     );
     _name = TextEditingController(text: s.nickname);
+    _phone = TextEditingController(text: s.phone);
+    _password = TextEditingController(text: s.password);
     _secret = TextEditingController(text: s.inviteSecret);
     _url = TextEditingController(text: s.signalingUrl);
   }
@@ -37,6 +43,8 @@ class _IntercomSheetState extends State<IntercomSheet> {
   @override
   void dispose() {
     _name.dispose();
+    _phone.dispose();
+    _password.dispose();
     _secret.dispose();
     _url.dispose();
     super.dispose();
@@ -61,7 +69,7 @@ class _IntercomSheetState extends State<IntercomSheet> {
             ),
             const SizedBox(height: 4),
             const Text(
-              '초대 비밀번호만 맞으면 입장합니다. 같은 비밀번호의 방이 여러 개면 목록에서 고릅니다.',
+              '이름·전화번호·비밀번호로 로그인한 뒤 초대 비밀번호로 입장합니다. 같은 비밀번호의 방이 여러 개면 목록에서 고릅니다.',
               style: TextStyle(color: Colors.white38, fontSize: 12),
             ),
             SwitchListTile(
@@ -76,6 +84,34 @@ class _IntercomSheetState extends State<IntercomSheet> {
               onChanged: (v) => setState(() => s.enabled = v),
             ),
             TextField(
+              controller: _name,
+              style: const TextStyle(color: Colors.white),
+              decoration: const InputDecoration(
+                labelText: '이름',
+                labelStyle: TextStyle(color: Colors.white54),
+              ),
+            ),
+            TextField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              style: const TextStyle(color: Colors.white),
+              decoration: const InputDecoration(
+                labelText: '전화번호',
+                labelStyle: TextStyle(color: Colors.white54),
+                hintText: '숫자 10~11자리',
+              ),
+            ),
+            TextField(
+              controller: _password,
+              obscureText: true,
+              style: const TextStyle(color: Colors.white),
+              decoration: const InputDecoration(
+                labelText: '비밀번호',
+                labelStyle: TextStyle(color: Colors.white54),
+                hintText: '4자 이상',
+              ),
+            ),
+            TextField(
               controller: _secret,
               obscureText: true,
               style: const TextStyle(color: Colors.white),
@@ -83,15 +119,6 @@ class _IntercomSheetState extends State<IntercomSheet> {
                 labelText: '초대 비밀번호',
                 labelStyle: TextStyle(color: Colors.white54),
                 hintText: '4자 이상',
-              ),
-            ),
-            TextField(
-              controller: _name,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(
-                labelText: '이름 (선택)',
-                labelStyle: TextStyle(color: Colors.white54),
-                hintText: '비우면 CAM',
               ),
             ),
             const SizedBox(height: 12),
@@ -128,6 +155,8 @@ class _IntercomSheetState extends State<IntercomSheet> {
               ),
               onPressed: () {
                 s.nickname = _name.text;
+                s.phone = _phone.text;
+                s.password = _password.text;
                 s.inviteSecret = _secret.text;
                 s.signalingUrl = _url.text.trim();
                 Navigator.pop(context, s);
