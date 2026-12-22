@@ -20,6 +20,11 @@
 		<string>_rtsp._tcp</string>
 		<string>_http._tcp</string>
 	</array>
+	<!-- LIVE 중 백그라운드/락스크린에서도 마이크·송출 유지 (자동 재연결 포함) -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

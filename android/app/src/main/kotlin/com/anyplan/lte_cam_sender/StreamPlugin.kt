@@ -1,13 +1,17 @@
 package com.anyplan.lte_cam_sender
 
+import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager
 import com.pedro.common.ConnectChecker
 import com.pedro.common.VideoCodec
 import com.pedro.library.rtmp.RtmpCamera2
 import com.pedro.library.srt.SrtCamera2
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -15,11 +19,12 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * Android 송출: RootEncoder SrtCamera2 / RtmpCamera2
  */
-class StreamPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler,
-  ConnectChecker {
+class StreamPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler,
+  EventChannel.StreamHandler, ConnectChecker {
   private lateinit var method: MethodChannel
   private lateinit var events: EventChannel
   private lateinit var appContext: Context
+  private var activity: Activity? = null
   private var sink: EventChannel.EventSink? = null
   private val main = Handler(Looper.getMainLooper())
 
@@ -29,6 +34,7 @@ class StreamPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
   private var muted: Boolean = false
   private var pendingResult: MethodChannel.Result? = null
   private var startSucceeded = false
+  private var wantLive = false
 
   override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
     appContext = binding.applicationContext
@@ -44,6 +50,36 @@ class StreamPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
     events.setStreamHandler(null)
   }
 
+  override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+    activity = binding.activity
+    if (wantLive) setKeepScreenOn(true)
+  }
+
+  override fun onDetachedFromActivityForConfigChanges() {
+    activity = null
+  }
+
+  override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+    activity = binding.activity
+    if (wantLive) setKeepScreenOn(true)
+  }
+
+  override fun onDetachedFromActivity() {
+    activity = null
+  }
+
+  /** GO LIVE 중 화면 유지 */
+  private fun setKeepScreenOn(on: Boolean) {
+    main.post {
+      val win = activity?.window ?: return@post
+      if (on) {
+        win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      } else {
+        win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      }
+    }
+  }
+
   override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
     when (call.method) {
       "startPreview", "stopPreview", "probeLocalNetwork" -> {
@@ -52,6 +88,8 @@ class StreamPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
       }
       "start" -> start(call, result)
       "stop" -> {
+        wantLive = false
+        setKeepScreenOn(false)
         stopInternal()
         result.success(null)
       }
@@ -101,6 +139,8 @@ class StreamPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
     stopInternal()
     pendingResult = result
     startSucceeded = false
+    wantLive = true
+    setKeepScreenOn(true)
 
     try {
       val bitrate = bitrateKbps * 1024
@@ -162,12 +202,15 @@ class StreamPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
     }
     srt = null
     rtmp = null
+    if (!wantLive) setKeepScreenOn(false)
     emit(mapOf("type" to "state", "state" to "idle"))
   }
 
   private fun failStart(code: String, message: String) {
     val r = pendingResult
     pendingResult = null
+    wantLive = false
+    setKeepScreenOn(false)
     stopInternal()
     emit(mapOf("type" to "error", "code" to code, "message" to message))
     r?.error(code, message, null)
