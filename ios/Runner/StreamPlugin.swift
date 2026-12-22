@@ -32,6 +32,9 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private var liveFps = 30
   private var liveBitrateKbps = 800
   private var reconnectAttempt = 0
+  /// LIVE 중 백그라운드 재연결용
+  private var bgTask = UIBackgroundTaskIdentifier.invalid
+  private var lifecycleObservers: [NSObjectProtocol] = []
   /// PlatformView 가 붙일 미리보기 (플러그인 싱글톤)
   static weak var shared: StreamPlugin?
 
@@ -48,9 +51,86 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     StreamPlugin.shared = instance
     registrar.addMethodCallDelegate(instance, channel: method)
     events.setStreamHandler(instance)
+    instance.observeAppLifecycle()
 
     let factory = PreviewViewFactory(messenger: registrar.messenger())
     registrar.register(factory, withId: "com.anyplan.lte_cam_sender/preview")
+  }
+
+  deinit {
+    for obs in lifecycleObservers {
+      NotificationCenter.default.removeObserver(obs)
+    }
+    endBackgroundTask()
+    setIdleTimerDisabled(false)
+  }
+
+  /// GO LIVE 중 화면 꺼짐(idle sleep) 금지 — 절전은 사용자가 LIVE 종료 후에만
+  private func setIdleTimerDisabled(_ disabled: Bool) {
+    DispatchQueue.main.async {
+      UIApplication.shared.isIdleTimerDisabled = disabled
+    }
+  }
+
+  private func beginBackgroundTask() {
+    endBackgroundTask()
+    bgTask = UIApplication.shared.beginBackgroundTask(withName: "lte-cam-live") { [weak self] in
+      self?.endBackgroundTask()
+    }
+  }
+
+  private func endBackgroundTask() {
+    guard bgTask != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(bgTask)
+    bgTask = .invalid
+  }
+
+  private func observeAppLifecycle() {
+    let center = NotificationCenter.default
+    lifecycleObservers.append(
+      center.addObserver(
+        forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.onBecameActive()
+      }
+    )
+    lifecycleObservers.append(
+      center.addObserver(
+        forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.onBecameActive()
+      }
+    )
+    lifecycleObservers.append(
+      center.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.onEnteredBackground()
+      }
+    )
+  }
+
+  private func onBecameActive() {
+    guard wantLive else { return }
+    setIdleTimerDisabled(true)
+    // 락스크린/백그라운드에서 끊긴 뒤 복귀 시 즉시 재연결
+    if !publishing {
+      scheduleAutoReconnect(reason: "foreground_resume", forceImmediate: true)
+    } else {
+      // 연결은 살아 있어도 감시 루프가 멈췄을 수 있음
+      if liveProtocol == "srt", statusWatchTask == nil {
+        watchSrtConnected()
+      } else if liveProtocol == "rtmp", statusWatchTask == nil {
+        watchRtmpStatus()
+      }
+    }
+  }
+
+  private func onEnteredBackground() {
+    guard wantLive else { return }
+    beginBackgroundTask()
+    // 오디오 세션 유지 → UIBackgroundModes audio 로 송출 지속
+    try? configureAudioSession()
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -62,6 +142,8 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       previewTask = nil
       cancelLiveTasks()
       wantLive = false
+      setIdleTimerDisabled(false)
+      endBackgroundTask()
       Task { await stopAllInternal() }
       result(nil)
     case "start":
@@ -69,6 +151,8 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     case "stop":
       // 송출만 중지 · 미리보기는 유지
       wantLive = false
+      setIdleTimerDisabled(false)
+      endBackgroundTask()
       cancelLiveTasks()
       Task { await stopPublishInternal(keepPreview: true) }
       result(nil)
@@ -168,6 +252,8 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     liveBitrateKbps = bitrateKbps
     wantLive = true
     reconnectAttempt = 0
+    setIdleTimerDisabled(true)
+    beginBackgroundTask()
 
     LocalNetworkProbe.trigger()
     cancelLiveTasks()
@@ -180,6 +266,8 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         await MainActor.run { result(nil) }
       } catch {
         self.wantLive = false
+        self.setIdleTimerDisabled(false)
+        self.endBackgroundTask()
         let code = Self.classify(error.localizedDescription)
         await self.stopPublishInternal(keepPreview: true)
         self.emit(["type": "error", "code": code, "message": error.localizedDescription])
@@ -279,17 +367,33 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     }
   }
 
-  private func scheduleAutoReconnect(reason: String) {
+  private func scheduleAutoReconnect(reason: String, forceImmediate: Bool = false) {
     guard wantLive else { return }
-    if reconnectTask != nil { return }
+    if reconnectTask != nil {
+      if forceImmediate {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+      } else {
+        return
+      }
+    }
     publishing = false
     statsTask?.cancel()
     statsTask = nil
     statusWatchTask?.cancel()
     statusWatchTask = nil
+    beginBackgroundTask()
+    if forceImmediate {
+      reconnectAttempt = 0
+    }
     reconnectAttempt += 1
-    // 1회차 0.5s → 이후 1·2·4·8s (현장 RST 후 빠른 복귀)
-    let sec = reconnectAttempt == 1 ? 0.5 : Double(min(8, 1 << min(reconnectAttempt - 1, 3)))
+    // 포그라운드 복귀는 즉시, 그 외 1회차 0.5s → 이후 1·2·4·8s
+    let sec: Double
+    if forceImmediate {
+      sec = 0.15
+    } else {
+      sec = reconnectAttempt == 1 ? 0.5 : Double(min(8, 1 << min(reconnectAttempt - 1, 3)))
+    }
     let delayNs = UInt64(sec * 1_000_000_000)
     emit([
       "type": "state",
@@ -510,9 +614,13 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
   private func configureAudioSession() throws {
     let session = AVAudioSession.sharedInstance()
+    // LIVE·백그라운드 유지를 위해 녹음 카테고리 활성 (UIBackgroundModes audio)
     try session.setCategory(
-      .playAndRecord, mode: .videoRecording, options: [.defaultToSpeaker, .allowBluetooth])
-    try session.setActive(true)
+      .playAndRecord,
+      mode: .videoRecording,
+      options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
+    )
+    try session.setActive(true, options: [])
   }
 
   /// MediaMTX + HaishinKit RTMP 경로 (OBS Studio와 동일)
