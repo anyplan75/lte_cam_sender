@@ -2,8 +2,10 @@ package com.anyplan.lte_cam_sender
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
+import android.view.Surface
 import android.view.WindowManager
 import com.pedro.common.ConnectChecker
 import com.pedro.common.VideoCodec
@@ -124,8 +126,29 @@ class StreamPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandl
   private fun start(call: MethodCall, result: MethodChannel.Result) {
     val url = call.argument<String>("url") ?: ""
     protocol = (call.argument<String>("protocol") ?: "srt").lowercase()
-    val width = call.argument<Int>("width") ?: 1280
-    val height = call.argument<Int>("height") ?: 720
+    var width = call.argument<Int>("width") ?: 1280
+    var height = call.argument<Int>("height") ?: 720
+    val portrait =
+      (activity?.resources?.configuration?.orientation ?: Configuration.ORIENTATION_PORTRAIT) ==
+        Configuration.ORIENTATION_PORTRAIT
+    // 지면 기준: 세로면 짧은 변×긴 변, 가로면 긴 변×짧은 변
+    if (portrait) {
+      val shortSide = minOf(width, height)
+      val longSide = maxOf(width, height)
+      width = shortSide
+      height = longSide
+    } else {
+      val shortSide = minOf(width, height)
+      val longSide = maxOf(width, height)
+      width = longSide
+      height = shortSide
+    }
+    val rotation = when (activity?.windowManager?.defaultDisplay?.rotation ?: Surface.ROTATION_0) {
+      Surface.ROTATION_90 -> 90
+      Surface.ROTATION_180 -> 180
+      Surface.ROTATION_270 -> 270
+      else -> 0
+    }
     val fps = call.argument<Int>("fps") ?: 30
     val bitrateKbps = call.argument<Int>("bitrateKbps") ?: 4000
     val codec = (call.argument<String>("codec") ?: "h264").lowercase()
@@ -152,7 +175,7 @@ class StreamPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandl
         } else {
           cam.setVideoCodec(VideoCodec.H264)
         }
-        if (!cam.prepareVideo(width, height, fps, bitrate, 2, 0)) {
+        if (!cam.prepareVideo(width, height, fps, bitrate, 1, rotation)) {
           failStart("prepare_video", "비디오 인코더 준비 실패")
           return
         }
@@ -169,7 +192,7 @@ class StreamPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandl
         } else {
           cam.setVideoCodec(VideoCodec.H264)
         }
-        if (!cam.prepareVideo(width, height, fps, bitrate, 2, 0)) {
+        if (!cam.prepareVideo(width, height, fps, bitrate, 1, rotation)) {
           failStart("prepare_video", "비디오 인코더 준비 실패")
           return
         }

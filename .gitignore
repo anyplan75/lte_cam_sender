@@ -9,7 +9,9 @@ build/
 .vscode/
 *.iml
 .DS_Store
-secrets/
+secrets/*
+!secrets/.gitkeep
+!secrets/intercom.example.json
 *.local.*
 EXE/
 **/Pods/

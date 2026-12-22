@@ -35,6 +35,8 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   /// LIVE 중 백그라운드 재연결용
   private var bgTask = UIBackgroundTaskIdentifier.invalid
   private var lifecycleObservers: [NSObjectProtocol] = []
+  /// 지면 기준 기기 회전 → 송출 영상 방향
+  private var currentVideoOrientation: AVCaptureVideoOrientation = .portrait
   /// PlatformView 가 붙일 미리보기 (플러그인 싱글톤)
   static weak var shared: StreamPlugin?
 
@@ -52,6 +54,7 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     registrar.addMethodCallDelegate(instance, channel: method)
     events.setStreamHandler(instance)
     instance.observeAppLifecycle()
+    instance.observeDeviceOrientation()
 
     let factory = PreviewViewFactory(messenger: registrar.messenger())
     registrar.register(factory, withId: "com.anyplan.lte_cam_sender/preview")
@@ -83,6 +86,49 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     guard bgTask != .invalid else { return }
     UIApplication.shared.endBackgroundTask(bgTask)
     bgTask = .invalid
+  }
+
+  private func observeDeviceOrientation() {
+    UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+    lifecycleObservers.append(
+      NotificationCenter.default.addObserver(
+        forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.applyDeviceOrientation()
+      }
+    )
+    applyDeviceOrientation()
+  }
+
+  /// 세로/가로(지면 기준)로 캡처·인코드 크기를 맞춤
+  private func applyDeviceOrientation() {
+    guard let mapped = DeviceUtil.videoOrientation(by: UIDevice.current.orientation) else { return }
+    currentVideoOrientation = mapped
+    Task { await self.syncOrientationToPipeline() }
+  }
+
+  private func encodedSize() -> (Int, Int) {
+    let longSide = max(liveWidth, liveHeight)
+    let shortSide = min(liveWidth, liveHeight)
+    switch currentVideoOrientation {
+    case .portrait, .portraitUpsideDown:
+      return (shortSide, longSide)
+    default:
+      return (longSide, shortSide)
+    }
+  }
+
+  private func syncOrientationToPipeline() async {
+    if let mixer {
+      await mixer.setVideoOrientation(currentVideoOrientation)
+    }
+    let size = encodedSize()
+    if let stream = srtStream {
+      await applyVideoSettings(to: stream, width: size.0, height: size.1, bitrateKbps: liveBitrateKbps)
+    }
+    if let stream = rtmpStream {
+      await applyVideoSettings(to: stream, width: size.0, height: size.1, bitrateKbps: liveBitrateKbps)
+    }
   }
 
   private func observeAppLifecycle() {
@@ -289,16 +335,18 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       throw StreamPluginError.invalidUrl
     }
     await mixer.setFrameRate(Float64(liveFps))
+    await mixer.setVideoOrientation(currentVideoOrientation)
     await bindPreviewToMixer()
+    let size = encodedSize()
 
     if liveProtocol == "rtmp" {
       try await startRtmp(
-        url: liveUrl, mixer: mixer, width: liveWidth, height: liveHeight,
+        url: liveUrl, mixer: mixer, width: size.0, height: size.1,
         bitrateKbps: liveBitrateKbps)
       watchRtmpStatus()
     } else {
       try await startSrt(
-        url: liveUrl, mixer: mixer, width: liveWidth, height: liveHeight,
+        url: liveUrl, mixer: mixer, width: size.0, height: size.1,
         bitrateKbps: liveBitrateKbps)
       watchSrtConnected()
     }
@@ -426,6 +474,7 @@ public class StreamPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
       )
       await m.startRunning()
+      await m.setVideoOrientation(currentVideoOrientation)
       previewRunning = true
     }
     guard let mixer else { return }
