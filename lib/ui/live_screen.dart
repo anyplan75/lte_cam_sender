@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../qr/connect_payload.dart';
+import '../services/intercom_client.dart';
+import '../services/intercom_store.dart';
 import '../services/native_streamer.dart';
 import 'settings_sheet.dart';
 
@@ -21,6 +23,11 @@ class LiveScreen extends StatefulWidget {
 class _LiveScreenState extends State<LiveScreen> {
   final _streamer = NativeStreamer();
   final _battery = Battery();
+  final _intercom = IntercomClient();
+  StreamSubscription<IntercomFloatMessage>? _intercomMsgSub;
+  StreamSubscription<String>? _intercomStatusSub;
+  String? _intercomFloat;
+  String? _intercomStatus;
   Timer? _clock;
   Duration _liveFor = Duration.zero;
   bool _live = false;
@@ -50,6 +57,7 @@ class _LiveScreenState extends State<LiveScreen> {
     _streamer.listen();
     _streamer.events.listen(_onEvent);
     _tickBattery();
+    unawaited(_startIntercom());
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     // 화면 진입 즉시 미리보기 → 로컬망 권한 여유 뒤 자동 GO LIVE(재시도)
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -254,9 +262,30 @@ class _LiveScreenState extends State<LiveScreen> {
     return h > 0 ? '${h.toString().padLeft(2, '0')}:$m:$s' : '$m:$s';
   }
 
+  Future<void> _startIntercom() async {
+    final s = await IntercomStore().load();
+    if (!s.enabled) return;
+    _intercomMsgSub = _intercom.messages.listen((m) {
+      if (!mounted) return;
+      setState(() => _intercomFloat = '${m.nickname}: ${m.text}');
+      Future<void>.delayed(const Duration(seconds: 10), () {
+        if (mounted && _intercomFloat == '${m.nickname}: ${m.text}') {
+          setState(() => _intercomFloat = null);
+        }
+      });
+    });
+    _intercomStatusSub = _intercom.status.listen((t) {
+      if (mounted) setState(() => _intercomStatus = t);
+    });
+    await _intercom.start(s);
+  }
+
   @override
   void dispose() {
     _clock?.cancel();
+    _intercomMsgSub?.cancel();
+    _intercomStatusSub?.cancel();
+    unawaited(_intercom.dispose());
     // 미리보기·송출 모두 해제
     unawaited(_streamer.stopPreview());
     _streamer.dispose();
@@ -318,6 +347,32 @@ class _LiveScreenState extends State<LiveScreen> {
             bottom: MediaQuery.of(context).padding.bottom + 100,
             child: _AudioMeter(db: _audioDb),
           ),
+          if (_intercomFloat != null || _intercomStatus != null)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: MediaQuery.of(context).padding.bottom + 88,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xE612141A),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFF3B82F6)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_intercomStatus != null)
+                      Text(_intercomStatus!, style: const TextStyle(color: Colors.white54, fontSize: 11)),
+                    if (_intercomFloat != null)
+                      Text(
+                        _intercomFloat!,
+                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           if (_failMessage != null)
             Positioned(
               left: 16,

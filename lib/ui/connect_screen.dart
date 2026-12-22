@@ -3,10 +3,12 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../qr/connect_payload.dart';
+import '../services/intercom_store.dart';
 import '../services/native_streamer.dart';
 import '../services/profile_store.dart';
 import '../services/saved_device.dart';
 import 'advanced_sheet.dart';
+import 'intercom_sheet.dart';
 import 'live_screen.dart';
 
 /// 야외 기본: 저장 기기에서 골라 바로 재연결.
@@ -20,7 +22,15 @@ class ConnectScreen extends StatefulWidget {
 
 class _ConnectScreenState extends State<ConnectScreen> {
   final _store = ProfileStore();
+  final _intercomStore = IntercomStore();
   final _streamer = NativeStreamer();
+  IntercomSettings _intercom = IntercomSettings(
+    enabled: false,
+    nickname: '',
+    inviteSecret: '',
+    affiliation: 'crew-video',
+    signalingUrl: '',
+  );
   final _controller = MobileScannerController(detectionSpeed: DetectionSpeed.normal);
   List<SavedDevice> _devices = [];
   String? _selectedId;
@@ -42,6 +52,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     // 첫 화면에서 로컬 네트워크 권한 다이얼로그 유도 (Bonjour+UDP 프로브)
     await _streamer.probeLocalNetwork();
     await _store.purgePlaceholderRelays();
+    _intercom = await _intercomStore.load();
     await _reload();
     if (mounted) setState(() => _loading = false);
   }
@@ -168,9 +179,28 @@ class _ConnectScreenState extends State<ConnectScreen> {
     return _devices.isEmpty ? null : _devices.first;
   }
 
+  Future<void> _openIntercom() async {
+    final next = await showModalBottomSheet<IntercomSettings>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF12141A),
+      builder: (_) => IntercomSheet(initial: _intercom),
+    );
+    if (next == null) return;
+    await _intercomStore.save(next);
+    if (mounted) setState(() => _intercom = next);
+  }
+
   Future<void> _goLive([SavedDevice? device]) async {
     final d = device ?? _selected;
     if (d == null) return;
+    if (_intercom.enabled && !_intercom.canJoin) {
+      setState(() {
+        _error = '인터컴을 켜려면 비밀번호·이름·소속·서버를 먼저 저장하세요.';
+      });
+      await _openIntercom();
+      if (!_intercom.canJoin) return;
+    }
     await _streamer.probeLocalNetwork();
     await _store.select(d.id);
     if (!mounted) return;
@@ -329,6 +359,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       ),
                     ),
                   const Spacer(),
+                  TextButton(
+                    onPressed: _openIntercom,
+                    child: Text(
+                      _intercom.enabled ? '인터컴 켜짐' : '인터컴',
+                      style: TextStyle(
+                        color: _intercom.enabled ? const Color(0xFF3DD6C6) : Colors.white54,
+                      ),
+                    ),
+                  ),
                   TextButton(
                     onPressed: () async {
                       final p = await showModalBottomSheet<ConnectPayload>(
