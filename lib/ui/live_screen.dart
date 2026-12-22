@@ -90,14 +90,18 @@ class _LiveScreenState extends State<LiveScreen> {
         await Future<void>.delayed(const Duration(milliseconds: 600));
       }
       if (!mounted || _live) return;
-      final reachable = await _tcpReachable(host, port);
-      if (!reachable && i < 7) {
-        if (!mounted) return;
-        setState(() {
-          _failMessage =
-              '호스트에 닿지 않음 · $host:$port\n셀룰러(LTE/5G)에서 외부 Relay에 붙는지 확인 · ${ConnectPayload.lanUnsupportedKo}';
-        });
-        continue;
+      // SRT는 UDP(8890). TCP Socket.connect는 항상 실패 → 「호스트에 닿지 않음」 거짓 양성.
+      // LIVE·Mbps가 나와도 빨간 박스가 남는 레이스도 여기서 난다.
+      if (!_active.isSrt) {
+        final reachable = await _tcpReachable(host, port);
+        if (!mounted || _live) return;
+        if (!reachable && i < 7) {
+          setState(() {
+            _failMessage =
+                '호스트에 닿지 않음 · $host:$port\n셀룰러(LTE/5G)에서 외부 Relay에 붙는지 확인 · ${ConnectPayload.lanUnsupportedKo}';
+          });
+          continue;
+        }
       }
       await _startLiveOnce();
       if (_live) return;
@@ -106,7 +110,7 @@ class _LiveScreenState extends State<LiveScreen> {
 
   Future<bool> _tcpReachable(String host, int port) async {
     try {
-      // 해외 Relay(예: Osaka) · LTE는 2초면 타임아웃이 잦음
+      // RTMP(TCP) 전용. 해외 Relay·LTE는 2초면 타임아웃이 잦아 5초.
       final s = await Socket.connect(host, port, timeout: const Duration(seconds: 5));
       s.destroy();
       return true;
