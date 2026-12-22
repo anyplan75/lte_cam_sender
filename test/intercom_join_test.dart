@@ -3,13 +3,13 @@ import 'package:lte_cam_sender/intercom/intercom_join.dart';
 import 'package:lte_cam_sender/services/intercom_store.dart';
 
 void main() {
-  test('이름·전화·비밀번호·초대 비밀번호가 있으면 입장 가능', () {
+  test('이름·전화·비밀번호가 있으면 입장 가능', () {
     final s = IntercomSettings(
       enabled: true,
       nickname: '캠1',
       phone: '010-1234-5678',
       password: 'pass',
-      inviteSecret: 'abcd',
+      inviteSecret: '',
       affiliation: 'crew-video',
       signalingUrl: '',
     );
@@ -24,7 +24,7 @@ void main() {
       nickname: '캠1',
       phone: '123',
       password: 'pass',
-      inviteSecret: 'abcd',
+      inviteSecret: '',
       affiliation: 'crew-video',
       signalingUrl: '',
     );
@@ -37,20 +37,7 @@ void main() {
       nickname: 'CAM1',
       phone: '01012345678',
       password: 'ab',
-      inviteSecret: 'abcd',
-      affiliation: 'crew-video',
-      signalingUrl: defaultIntercomSignalingUrl,
-    );
-    expect(s.canJoin, isFalse);
-  });
-
-  test('초대 비밀번호가 짧으면 입장 불가', () {
-    final s = IntercomSettings(
-      enabled: true,
-      nickname: 'CAM1',
-      phone: '01012345678',
-      password: 'pass',
-      inviteSecret: 'ab',
+      inviteSecret: '',
       affiliation: 'crew-video',
       signalingUrl: defaultIntercomSignalingUrl,
     );

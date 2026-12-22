@@ -198,7 +198,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     if (d == null) return;
     if (_intercom.enabled && !_intercom.canJoin) {
       setState(() {
-        _error = '인터컴을 켜려면 이름·전화번호·비밀번호와 초대 비밀번호를 먼저 저장하세요.';
+        _error = '인터컴을 켜려면 이름·전화번호·비밀번호를 먼저 저장하세요.';
       });
       await _openIntercom();
       if (!_intercom.canJoin) return;

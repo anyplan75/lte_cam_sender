@@ -16,7 +16,7 @@ class IntercomFloatMessage {
 /// 스마트인터컴 입장:
 /// POST /api/login { name, phone, password } → POST /api/join-token
 /// → Socket.IO room:join(loginToken) → caption:text / macro:event
-/// 같은 비밀번호 방이 여러 개면 목록을 돌려 고르게 함.
+/// 비밀번호·전화번호가 여러 방에 해당할 때만 목록을 돌려 고르게 함.
 class IntercomClient {
   io.Socket? _socket;
   final _messages = StreamController<IntercomFloatMessage>.broadcast();
@@ -32,7 +32,7 @@ class IntercomClient {
     await stop();
     _last = s;
     if (!s.canJoin) {
-      _status.add('인터컴: 이름·전화번호·비밀번호와 초대 비밀번호를 설정에서 확인하세요');
+      _status.add('인터컴: 이름·전화번호·비밀번호를 설정에서 확인하세요');
       return;
     }
     final base = s.resolvedUrl;
@@ -50,7 +50,9 @@ class IntercomClient {
         return;
       }
       final payload = <String, dynamic>{
-        'inviteSecret': s.inviteSecret.trim(),
+        'name': s.nickname.trim(),
+        'phone': s.resolvedPhone,
+        'password': s.password.trim(),
       };
       final picked = (roomId ?? s.roomId).trim().toUpperCase();
       if (picked.isNotEmpty) payload['roomId'] = picked;
@@ -67,7 +69,7 @@ class IntercomClient {
           }
         }
         _rooms.add(rooms);
-        _status.add((tokenBody['message'] as String?) ?? '같은 비밀번호의 방이 여러 개입니다. 목록에서 고르세요');
+        _status.add((tokenBody['message'] as String?) ?? '비밀번호와 전화번호가 여러 방에 해당합니다. 목록에서 고르세요');
         return;
       }
       _rooms.add(const []);

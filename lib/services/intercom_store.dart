@@ -79,11 +79,10 @@ class IntercomSettings {
     return u.isEmpty ? defaultIntercomSignalingUrl : u;
   }
 
-  /// 이름·전화번호·비밀번호와 초대 비밀번호가 맞아야 입장.
+  /// 이름·전화번호·비밀번호가 맞아야 입장.
   bool get canJoin =>
       enabled &&
       nickname.trim().isNotEmpty &&
       resolvedPhone.isNotEmpty &&
-      password.trim().length >= 4 &&
-      inviteSecret.trim().length >= 4;
+      password.trim().length >= 4;
 }
