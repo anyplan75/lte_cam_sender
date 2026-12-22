@@ -13,9 +13,10 @@ class IntercomFloatMessage {
   IntercomFloatMessage({required this.nickname, required this.text});
 }
 
-/// 기존 인터컴 게스트 입장:
-/// POST /api/join-token → Socket.IO room:join → caption:text / macro:event
-/// 비밀번호만 필수. 같은 비밀번호 방이 여러 개면 목록을 돌려 고르게 함.
+/// 스마트인터컴 입장:
+/// POST /api/login { name, phone, password } → POST /api/join-token
+/// → Socket.IO room:join(loginToken) → caption:text / macro:event
+/// 비밀번호·전화번호가 여러 방에 해당할 때만 목록을 돌려 고르게 함.
 class IntercomClient {
   io.Socket? _socket;
   final _messages = StreamController<IntercomFloatMessage>.broadcast();
@@ -31,14 +32,27 @@ class IntercomClient {
     await stop();
     _last = s;
     if (!s.canJoin) {
-      _status.add('인터컴: 초대 비밀번호(4자 이상)를 설정에서 확인하세요');
+      _status.add('인터컴: 이름·전화번호·비밀번호를 설정에서 확인하세요');
       return;
     }
     final base = s.resolvedUrl;
     _status.add('인터컴 입장 중…');
     try {
+      final loginBody = await _postJson('$base/api/login', {
+        'name': s.nickname.trim(),
+        'phone': s.resolvedPhone,
+        'password': s.password.trim(),
+      });
+      final loginToken = loginBody['token'] as String?;
+      final loginName = (loginBody['name'] as String?)?.trim();
+      if (loginToken == null || loginToken.isEmpty) {
+        _status.add((loginBody['message'] as String?) ?? '이름·전화번호·비밀번호를 확인하세요');
+        return;
+      }
       final payload = <String, dynamic>{
-        'inviteSecret': s.inviteSecret.trim(),
+        'name': s.nickname.trim(),
+        'phone': s.resolvedPhone,
+        'password': s.password.trim(),
       };
       final picked = (roomId ?? s.roomId).trim().toUpperCase();
       if (picked.isNotEmpty) payload['roomId'] = picked;
@@ -55,7 +69,7 @@ class IntercomClient {
           }
         }
         _rooms.add(rooms);
-        _status.add((tokenBody['message'] as String?) ?? '같은 비밀번호의 방이 여러 개입니다. 목록에서 고르세요');
+        _status.add((tokenBody['message'] as String?) ?? '비밀번호와 전화번호가 여러 방에 해당합니다. 목록에서 고르세요');
         return;
       }
       _rooms.add(const []);
@@ -66,7 +80,7 @@ class IntercomClient {
         return;
       }
       final spec = intercomJoinSpec(s.affiliation);
-      final nick = s.resolvedNickname;
+      final nick = (loginName != null && loginName.isNotEmpty) ? loginName : s.resolvedNickname;
       final socket = io.io(
         base,
         io.OptionBuilder()
@@ -96,6 +110,7 @@ class IntercomClient {
         'role': spec.role,
         'channel': spec.channel,
         'joinToken': token,
+        'loginToken': loginToken,
         'branchPath': spec.branchPath,
       }, ack: (dynamic res) {
         if (res is Map) {
@@ -170,9 +185,15 @@ class IntercomClient {
       req.add(utf8.encode(jsonEncode(body)));
       final res = await req.close().timeout(const Duration(seconds: 12));
       final text = await utf8.decodeStream(res);
-      final decoded = jsonDecode(text);
-      if (decoded is Map<String, dynamic>) return decoded;
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      try {
+        final decoded = jsonDecode(text);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {
+        if (res.statusCode == 404) {
+          return {'ok': false, 'message': '인터컴 서버가 이름·전화번호·비밀번호 로그인을 아직 받지 않습니다'};
+        }
+      }
       return {'ok': false, 'message': '응답 형식 오류'};
     } finally {
       client.close(force: true);
