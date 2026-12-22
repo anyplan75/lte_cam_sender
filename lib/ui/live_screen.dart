@@ -27,7 +27,9 @@ class _LiveScreenState extends State<LiveScreen> {
   StreamSubscription<IntercomFloatMessage>? _intercomMsgSub;
   StreamSubscription<String>? _intercomStatusSub;
   StreamSubscription<List<String>>? _intercomRoomsSub;
-  String? _intercomFloat;
+  /// 최근 인터컴 메시지. 화면에는 최대 두 줄만 보여 준다.
+  final List<String> _intercomLines = [];
+  Timer? _intercomClear;
   String? _intercomStatus;
   List<String> _intercomRooms = const [];
   Timer? _clock;
@@ -269,11 +271,18 @@ class _LiveScreenState extends State<LiveScreen> {
     if (!s.enabled) return;
     _intercomMsgSub = _intercom.messages.listen((m) {
       if (!mounted) return;
-      setState(() => _intercomFloat = '${m.nickname}: ${m.text}');
-      Future<void>.delayed(const Duration(seconds: 10), () {
-        if (mounted && _intercomFloat == '${m.nickname}: ${m.text}') {
-          setState(() => _intercomFloat = null);
+      final line = '${m.nickname}: ${m.text}';
+      setState(() {
+        _intercomLines.add(line);
+        // 두 줄만 남기고 오래된 말은 지운다
+        if (_intercomLines.length > 2) {
+          _intercomLines.removeRange(0, _intercomLines.length - 2);
         }
+      });
+      _intercomClear?.cancel();
+      _intercomClear = Timer(const Duration(seconds: 10), () {
+        if (!mounted) return;
+        setState(_intercomLines.clear);
       });
     });
     _intercomStatusSub = _intercom.status.listen((t) {
@@ -288,6 +297,7 @@ class _LiveScreenState extends State<LiveScreen> {
   @override
   void dispose() {
     _clock?.cancel();
+    _intercomClear?.cancel();
     _intercomMsgSub?.cancel();
     _intercomStatusSub?.cancel();
     _intercomRoomsSub?.cancel();
@@ -348,119 +358,197 @@ class _LiveScreenState extends State<LiveScreen> {
               style: const TextStyle(color: Colors.white54, fontSize: 11, fontFamily: 'monospace'),
             ),
           ),
+          // 아래쪽: 마이크·잠금은 위, 인터컴은 맨 아래(세이프에어리어 바로 위)
           Positioned(
-            left: 16,
-            bottom: MediaQuery.of(context).padding.bottom + 100,
-            child: _AudioMeter(db: _audioDb),
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: LiveBottomChrome(
+              audioDb: _audioDb,
+              locked: _locked,
+              live: _live,
+              muted: _muted,
+              failMessage: _failMessage,
+              intercomStatus: _intercomStatus,
+              intercomMessages: List<String>.unmodifiable(_intercomLines),
+              intercomRooms: _intercomRooms,
+              onOpenSettings: () async {
+                final s = await showModalBottomSheet<LiveSettings>(
+                  context: context,
+                  backgroundColor: const Color(0xFF12141A),
+                  isScrollControlled: true,
+                  builder: (_) => SettingsSheet(initial: _settings),
+                );
+                if (s != null) setState(() => _settings = s);
+              },
+              onToggleMute: () async {
+                setState(() => _muted = !_muted);
+                try {
+                  await _streamer.setMuted(_muted);
+                } catch (_) {}
+              },
+              onToggleLive: _toggleLive,
+              onUnlock: () => setState(() => _locked = false),
+              onPickRoom: (id) => unawaited(_intercom.pickRoom(id)),
+            ),
           ),
-          if (_intercomFloat != null || _intercomStatus != null || _intercomRooms.isNotEmpty)
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: MediaQuery.of(context).padding.bottom + 88,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: const Color(0xE612141A),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFF3B82F6)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_intercomStatus != null)
-                      Text(_intercomStatus!, style: const TextStyle(color: Colors.white54, fontSize: 11)),
-                    if (_intercomFloat != null)
-                      Text(
-                        _intercomFloat!,
-                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
-                      ),
-                    if (_intercomRooms.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final id in _intercomRooms)
-                            FilledButton(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFF3B82F6),
-                                foregroundColor: Colors.white,
-                                visualDensity: VisualDensity.compact,
-                              ),
-                              onPressed: () => unawaited(_intercom.pickRoom(id)),
-                              child: Text(id),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 라이브 화면 아래쪽 조작·인터컴.
+/// 가로·세로 모두 인터컴은 세이프에어리어 바로 위에 붙이고,
+/// 마이크·잠금 버튼은 그 위에 두어 겹치지 않게 한다.
+class LiveBottomChrome extends StatelessWidget {
+  const LiveBottomChrome({
+    super.key,
+    required this.audioDb,
+    required this.locked,
+    required this.live,
+    required this.muted,
+    required this.failMessage,
+    required this.intercomStatus,
+    required this.intercomMessages,
+    required this.intercomRooms,
+    required this.onOpenSettings,
+    required this.onToggleMute,
+    required this.onToggleLive,
+    required this.onUnlock,
+    required this.onPickRoom,
+  });
+
+  final double audioDb;
+  final bool locked;
+  final bool live;
+  final bool muted;
+  final String? failMessage;
+  final String? intercomStatus;
+  final List<String> intercomMessages;
+  final List<String> intercomRooms;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onToggleMute;
+  final VoidCallback onToggleLive;
+  final VoidCallback onUnlock;
+  final ValueChanged<String> onPickRoom;
+
+  bool get _showIntercom =>
+      intercomStatus != null || intercomMessages.isNotEmpty || intercomRooms.isNotEmpty;
+
+  @override
+  Widget build(BuildContext context) {
+    // immersive 모드에서는 padding.bottom이 0일 수 있어 viewPadding을 쓴다
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, bottomInset + 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _AudioMeter(db: audioDb, height: landscape ? 72 : 120),
+          ),
+          if (failMessage != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFF3A1520),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFF07178)),
               ),
+              child: Text(failMessage!, style: const TextStyle(color: Color(0xFFF07178), fontSize: 13)),
             ),
-          if (_failMessage != null)
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: MediaQuery.of(context).padding.bottom + 160,
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF3A1520),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFF07178)),
-                ),
-                child: Text(_failMessage!, style: const TextStyle(color: Color(0xFFF07178), fontSize: 13)),
+          ],
+          const SizedBox(height: 8),
+          Row(
+            key: const Key('live-controls'),
+            children: [
+              IconButton(
+                onPressed: locked ? null : onOpenSettings,
+                icon: const Icon(Icons.tune, color: Colors.white70),
               ),
-            ),
-          // 하단 한 손 조작
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: MediaQuery.of(context).padding.bottom + 16,
-            child: Row(
-              children: [
-                IconButton(
-                  onPressed: _locked
-                      ? null
-                      : () async {
-                          final s = await showModalBottomSheet<LiveSettings>(
-                            context: context,
-                            backgroundColor: const Color(0xFF12141A),
-                            isScrollControlled: true,
-                            builder: (_) => SettingsSheet(initial: _settings),
-                          );
-                          if (s != null) setState(() => _settings = s);
-                        },
-                  icon: const Icon(Icons.tune, color: Colors.white70),
-                ),
-                IconButton(
-                  onPressed: () async {
-                    setState(() => _muted = !_muted);
-                    try {
-                      await _streamer.setMuted(_muted);
-                    } catch (_) {}
-                  },
-                  icon: Icon(_muted ? Icons.mic_off : Icons.mic, color: Colors.white70),
-                ),
-                const Spacer(),
-                if (_locked)
-                  Expanded(
-                    child: _SlideUnlock(onUnlock: () => setState(() => _locked = false)),
-                  )
-                else
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _live ? const Color(0xFFF07178) : const Color(0xFF3DD6C6),
-                      foregroundColor: Colors.black,
-                      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
-                    ),
-                    onPressed: _toggleLive,
-                    child: Text(_live ? '정지' : 'GO LIVE', style: const TextStyle(fontWeight: FontWeight.w800)),
+              IconButton(
+                key: const Key('live-mic-button'),
+                onPressed: onToggleMute,
+                icon: Icon(muted ? Icons.mic_off : Icons.mic, color: Colors.white70),
+              ),
+              const Spacer(),
+              if (locked)
+                Expanded(
+                  child: _SlideUnlock(onUnlock: onUnlock),
+                )
+              else
+                FilledButton(
+                  key: const Key('live-go-button'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: live ? const Color(0xFFF07178) : const Color(0xFF3DD6C6),
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
                   ),
-              ],
-            ),
+                  onPressed: onToggleLive,
+                  child: Text(live ? '정지' : 'GO LIVE', style: const TextStyle(fontWeight: FontWeight.w800)),
+                ),
+            ],
           ),
+          if (_showIntercom) ...[
+            const SizedBox(height: 8),
+            Container(
+              key: const Key('live-intercom-bar'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xE612141A),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFF3B82F6)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (intercomStatus != null)
+                    Text(
+                      intercomStatus!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white54, fontSize: 11),
+                    ),
+                  if (intercomMessages.isNotEmpty)
+                    Text(
+                      intercomMessages.join('\n'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        height: 1.25,
+                      ),
+                    ),
+                  if (intercomRooms.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final id in intercomRooms)
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF3B82F6),
+                              foregroundColor: Colors.white,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () => onPickRoom(id),
+                            child: Text(id),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -497,20 +585,21 @@ class _CameraPreviewPane extends StatelessWidget {
 }
 
 class _AudioMeter extends StatelessWidget {
-  const _AudioMeter({required this.db});
+  const _AudioMeter({required this.db, this.height = 120});
   final double db;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     final norm = ((db + 60) / 60).clamp(0.0, 1.0);
     return SizedBox(
       width: 10,
-      height: 120,
+      height: height,
       child: Align(
         alignment: Alignment.bottomCenter,
         child: Container(
           width: 10,
-          height: 120 * norm,
+          height: height * norm,
           decoration: BoxDecoration(
             color: norm > 0.85 ? const Color(0xFFF07178) : const Color(0xFF3DDC97),
             borderRadius: BorderRadius.circular(4),
@@ -538,6 +627,7 @@ class _SlideUnlock extends StatelessWidget {
         child: const Text('밀어서 잠금 해제 →', style: TextStyle(color: Colors.white70)),
       ),
       child: Container(
+        key: const Key('live-lock-bar'),
         height: 48,
         alignment: Alignment.center,
         decoration: BoxDecoration(
